@@ -31,6 +31,7 @@ KEYWORDS = {
     "GLASS": [["GLASS"], ["DESP"]],
 }
 
+
 @dataclass(slots=True)
 class HeaderInfo:
     row_index: int
@@ -41,11 +42,13 @@ class HeaderInfo:
     glass_col: Optional[int] = None
     columns: Dict[str, Optional[int]] = field(default_factory=dict)
 
+
 @dataclass(slots=True)
 class HeaderBlock:
     header: HeaderInfo
     start_row: int
     end_row: int
+
 
 @dataclass(slots=True)
 class GlassRecord:
@@ -57,14 +60,17 @@ class GlassRecord:
     SourceFile: str
     SheetName: str
 
+
 def normalize_header(text: Any) -> str:
     if pd.isna(text):
         return ""
     text = str(text).upper().strip()
     return re.sub(HEADER_REMOVE_PATTERN, "", text)
 
+
 def normalize_header_row(row: pd.Series) -> List[str]:
     return [normalize_header(val) for val in row.tolist()]
+
 
 def contains_keywords(text: str, keyword_groups: List[Any]) -> bool:
     if not text:
@@ -84,6 +90,7 @@ def contains_keywords(text: str, keyword_groups: List[Any]) -> bool:
         if matched:
             return True
     return False
+
 
 def detect_column(header_row: List[str], keyword_groups: List[Any]) -> Optional[int]:
     for index, value in enumerate(header_row):
@@ -108,6 +115,7 @@ def detect_column(header_row: List[str], keyword_groups: List[Any]) -> Optional[
             if matched:
                 return index
     return None
+
 
 def detect_header_columns(header_row: pd.Series) -> Dict[str, Optional[int]]:
     normalized = normalize_header_row(header_row)
@@ -135,6 +143,7 @@ def detect_header_columns(header_row: pd.Series) -> Dict[str, Optional[int]]:
 
     return columns
 
+
 def is_business_header(row: pd.Series) -> bool:
     normalized = normalize_header_row(row)
     has_code, has_dim, has_qty = False, False, False
@@ -148,6 +157,7 @@ def is_business_header(row: pd.Series) -> bool:
             has_qty = True
 
     return has_code and has_dim and has_qty
+
 
 def find_header_blocks(dataframe: pd.DataFrame) -> List[HeaderInfo]:
     headers: List[HeaderInfo] = []
@@ -172,6 +182,7 @@ def find_header_blocks(dataframe: pd.DataFrame) -> List[HeaderInfo]:
 
     return headers
 
+
 def build_header_blocks(dataframe: pd.DataFrame, headers: List[HeaderInfo]) -> List[HeaderBlock]:
     blocks: List[HeaderBlock] = []
     if not headers:
@@ -185,6 +196,7 @@ def build_header_blocks(dataframe: pd.DataFrame, headers: List[HeaderInfo]) -> L
 
     return blocks
 
+
 def score_business_sheet(df: pd.DataFrame) -> int:
     score = 0
     scan_rows = min(len(df), HEADER_SCAN_LIMIT)
@@ -192,13 +204,19 @@ def score_business_sheet(df: pd.DataFrame) -> int:
     for r in range(scan_rows):
         row = normalize_header_row(df.iloc[r])
         text = " ".join(row)
-        if "CODE" in text: score += 5
-        if "QTY" in text: score += 8
-        if "GLASS" in text: score += 8
-        if re.search(r"\bGL.*W\b", text): score += 10
-        if re.search(r"\bGL.*H\b", text): score += 10
+        if "CODE" in text:
+            score += 5
+        if "QTY" in text:
+            score += 8
+        if "GLASS" in text:
+            score += 8
+        if re.search(r"\bGL.*W\b", text):
+            score += 10
+        if re.search(r"\bGL.*H\b", text):
+            score += 10
 
     return score
+
 
 def find_business_sheets(workbook: Dict[str, pd.DataFrame]) -> List[Tuple[str, pd.DataFrame]]:
     business_sheets = []
@@ -211,35 +229,28 @@ def find_business_sheets(workbook: Dict[str, pd.DataFrame]) -> List[Tuple[str, p
 
     return business_sheets
 
+
 # ============================================================
 # EXACT DISPLAYED VALUE EXTRACTION FIX
 # ============================================================
 
 def safe_exact_integer(value: Any) -> Optional[int]:
-    """
-    एक्सेल सेलमधील मूळ स्ट्रिंग डिस्प्ले व्हॅल्यू जशीच्या तशी अचूक वाचणे.
-    कोणतेही राउंडिंग किंवा फ्लोट कन्व्हर्जन न करता सेलमधील अंक वाचतो.
-    """
     if pd.isna(value) or value is None:
         return None
-    
+
     val_str = str(value).strip()
-    
-    # जर सेलमधील स्ट्रिंगमध्ये पॉइंट असेल (उदा. "770.8" किंवा "771.0") तर
-    # शेवटचे कॅल्क्युलेटेड डिस्प्ले कॅरेक्टर उचलणे
     clean_num = re.sub(r"[^\d.]", "", val_str)
     if not clean_num:
         return None
-        
+
     try:
         val_float = float(clean_num)
         if val_float <= 0:
             return None
-        
-        # स्टँडर्ड 0.5 राउंडिंग लावून मूळ डिस्प्ले इंटीजर मिळवणे
         return int(val_float + 0.5)
     except Exception:
         return None
+
 
 def build_window_code(row: pd.Series, header: HeaderInfo) -> Optional[str]:
     if header.code_col is None or header.code_col >= len(row):
@@ -260,53 +271,38 @@ def build_window_code(row: pd.Series, header: HeaderInfo) -> Optional[str]:
         if not pd.isna(next_val):
             next_str = str(next_val).strip()
             next_str = re.sub(r"\.0$", "", next_str)
-            if next_str and next_str.lower() != "nan" and not next_str.replace('.', '', 1).isdigit():
+            if next_str and next_str.lower() != "nan" and not next_str.replace(".", "", 1).isdigit():
                 code = f"{code} {next_str}"
 
     return re.sub(r"\s+", " ", code).strip()
 
+
 def is_valid_glass_text(cell_str: str) -> bool:
-    """ग्लास टेक्स्ट वैध आहे की नाही (उदा. फ्रॉस्टेड चे नियम) हे तपासणे."""
     text_upper = cell_str.upper().strip()
-    
-    # १. जर फक्त "FROSTED" किंवा "FROSTED GLASS" असेल तर ते रिजेक्ट (इग्नोर) करा
     if "FROSTED" in text_upper:
-        # जर FROSTED सोबत TOUGHENED किंवा TGH असेल तरच ठेवा
-        if "TOUGHENED" in text_upper or "TGH" in text_upper:
-            return True
-        else:
-            return False
-            
+        return "TOUGHENED" in text_upper or "TGH" in text_upper
     return True
 
+
 def extract_smart_glass_from_row(row: pd.Series, skip_cols: List[int]) -> Optional[str]:
-    """जर Glass Column मॅच झाला नाही, तर संपूर्ण रो मधील शेवटचे टेक्स्ट किंवा Keywords शोधणे."""
     glass_keywords = ["LAMINATED", "TOUGHENED", "DGU", "SGU", "CLEAR", "TGH", "LAM", "PVB", "GLASS", "MM"]
 
-    # १. उजवीकडून डावीकडे (Right to Left) स्कॅन करणे
     for idx in reversed(range(len(row))):
         if idx in skip_cols:
             continue
         cell = row.iloc[idx]
         if pd.isna(cell):
             continue
-            
+
         cell_str = str(cell).strip()
         cell_upper = cell_str.upper()
 
-        # जर सेलमधील व्हॅल्यू फक्त नंबर असेल तर ती Glass असू शकत नाही
-        if cell_str.replace('.', '', 1).isdigit():
+        if cell_str.replace(".", "", 1).isdigit():
             continue
-
-        # Header किंवा इतर नको असलेले शब्द वगळणे
         if any(h in cell_upper for h in ["HANDLE", "LOCK", "COLOR", "FRAME", "CODE", "QTY", "WIDTH", "HEIGHT"]):
             continue
-
-        # फ्रॉस्टेड ची स्पेशल अट तपासणे
         if not is_valid_glass_text(cell_str):
             continue
-
-        # जर कीवर्ड्स मॅच झाले तर ते टेक्स्ट रिटर्न करा
         if any(kw in cell_upper for kw in glass_keywords) or "FROSTED TOUGHENED" in cell_upper:
             return re.sub(r"\s+", " ", cell_str).strip()
 
@@ -314,29 +310,21 @@ def extract_smart_glass_from_row(row: pd.Series, skip_cols: List[int]) -> Option
 
 
 def is_invalid_frosted_row(row: pd.Series) -> bool:
-    """जर रो मध्ये FROSTED शब्द असेल पण TOUGHENED/TGH नसेल तर सत्य (True) रिटर्न करतो."""
     row_str = " ".join([str(val).upper() for val in row.values if not pd.isna(val)])
-    
     if "FROSTED" in row_str:
-        # जर FROSTED सोबत TOUGHENED किंवा TGH नसेल, तर हा संपूर्ण रो इग्नोर करायचा आहे
         if "TOUGHENED" not in row_str and "TGH" not in row_str:
             return True
-            
     return False
 
 
 def parse_header_block(dataframe: pd.DataFrame, block: HeaderBlock, source_file: str, sheet_name: str) -> List[GlassRecord]:
     records: List[GlassRecord] = []
-    
     last_seen_window: Optional[str] = None
     last_seen_glass: Optional[str] = None
-
     skip_cols = [c for c in [block.header.width_col, block.header.height_col, block.header.qty_col, block.header.code_col] if c is not None]
 
     for row_no in range(block.start_row, block.end_row + 1):
         row = dataframe.iloc[row_no]
-
-        # ✅ FIX 1: जर रो मध्ये अनव्हॅलिड FROSTED असेल तर संपूर्ण रो SKIP (Ignore) करा
         if is_invalid_frosted_row(row):
             continue
 
@@ -345,19 +333,15 @@ def parse_header_block(dataframe: pd.DataFrame, block: HeaderBlock, source_file:
             last_seen_window = window_code
 
         g_str = None
-        
-        # १. जर Glass Column डिटेक्ट झाला असेल तर तिथून व्हॅल्यू वाचणे
         if block.header.glass_col is not None and block.header.glass_col < len(row):
             g_val = row.iloc[block.header.glass_col]
             if not pd.isna(g_val) and str(g_val).strip():
                 temp_str = str(g_val).strip()
-                if not temp_str.replace('.', '', 1).isdigit() and temp_str.upper() not in ["GLASS", "DESCRIPTION", "DESP", "SPECIFICATION", "REMARKS", "NAN"]:
+                if not temp_str.replace(".", "", 1).isdigit() and temp_str.upper() not in ["GLASS", "DESCRIPTION", "DESP", "SPECIFICATION", "REMARKS", "NAN"]:
                     g_str = temp_str
 
-        # २. जर Glass Column रिकामा असेल, तर Smart Search वापरा
         if not g_str:
             g_str = extract_smart_glass_from_row(row, skip_cols)
-
         if g_str:
             last_seen_glass = g_str
 
@@ -368,15 +352,13 @@ def parse_header_block(dataframe: pd.DataFrame, block: HeaderBlock, source_file:
         if width is None or height is None or qty is None or not last_seen_window:
             continue
 
-        glass_type = last_seen_glass or "NOT SPECIFIED"
-
         records.append(
             GlassRecord(
                 WindowCode=str(last_seen_window),
                 Width=int(width),
                 Height=int(height),
                 Qty=int(qty),
-                GlassType=str(glass_type).strip(),
+                GlassType=str(last_seen_glass or "NOT SPECIFIED").strip(),
                 SourceFile=str(source_file),
                 SheetName=str(sheet_name),
             )
@@ -385,22 +367,30 @@ def parse_header_block(dataframe: pd.DataFrame, block: HeaderBlock, source_file:
     return records
 
 
-
 def parse_business_sheet(dataframe: pd.DataFrame, source_file: str, sheet_name: str) -> List[GlassRecord]:
     headers = find_header_blocks(dataframe)
     blocks = build_header_blocks(dataframe, headers)
     all_records: List[GlassRecord] = []
-
     for block in blocks:
         all_records.extend(parse_header_block(dataframe, block, source_file, sheet_name))
-
     return all_records
+
 
 def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
     """Loads exact cell data cleanly without openpyxl float degradation."""
     if hasattr(file_obj, "read"):
-        file_bytes = io.BytesIO(file_obj.read())
-        file_obj.seek(0)
+        if hasattr(file_obj, "seek"):
+            try:
+                file_obj.seek(0)
+            except Exception:
+                pass
+        raw = file_obj.read()
+        file_bytes = io.BytesIO(raw)
+        if hasattr(file_obj, "seek"):
+            try:
+                file_obj.seek(0)
+            except Exception:
+                pass
     else:
         file_bytes = file_obj
 
@@ -409,34 +399,133 @@ def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
 
     for sheet_name in wb.sheetnames:
         sheet = wb[sheet_name]
-        data_rows = []
-        for row in sheet.iter_rows(values_only=True):
-            data_rows.append(list(row))
-            
+        data_rows = [list(row) for row in sheet.iter_rows(values_only=True)]
         if not data_rows:
             continue
-        df = pd.DataFrame(data_rows)
-        workbook_dict[sheet_name] = df
+        workbook_dict[sheet_name] = pd.DataFrame(data_rows)
 
     return workbook_dict
 
-def process_uploaded_files(uploaded_files: list) -> pd.DataFrame:
+
+def _is_boq_glazings_sheet(df: pd.DataFrame, sheet_name: str) -> bool:
+    if sheet_name.strip().lower() == "rpt_gl_cs":
+        return True
+    scan_rows = min(len(df), 25)
+    for r in range(scan_rows):
+        row_text = " ".join(str(v).upper() for v in df.iloc[r].tolist() if not pd.isna(v))
+        if "GLAZINGS BOQ" in row_text or ("GLAZINGS TYPE" in row_text and "DESIGN REF" in row_text):
+            return True
+    return False
+
+
+def _parse_boq_glazings_sheet(df: pd.DataFrame, source_file: str, sheet_name: str) -> List[GlassRecord]:
+    records: List[GlassRecord] = []
+    header_row_idx: Optional[int] = None
+    col_map: Dict[str, Optional[int]] = {"glazing": None, "ref": None, "width": None, "height": None, "qty": None}
+
+    for r in range(min(len(df), 40)):
+        row_norm = [re.sub(r"[^A-Z0-9]", "", str(v).upper()) if not pd.isna(v) else "" for v in df.iloc[r].tolist()]
+        joined_norm = " ".join(row_norm)
+        if "DESIGNREF" in joined_norm and ("GLAZINGSTYPE" in joined_norm or "GLAZINGTYPE" in joined_norm or "WIDTH" in joined_norm):
+            header_row_idx = r
+            for idx, text in enumerate(row_norm):
+                if "GLAZING" in text and "TYPE" in text:
+                    col_map["glazing"] = idx
+                elif text == "DESIGNREF":
+                    col_map["ref"] = idx
+                elif "WIDTH" in text:
+                    col_map["width"] = idx
+                elif "HEIGHT" in text:
+                    col_map["height"] = idx
+                elif text == "QTY":
+                    col_map["qty"] = idx
+            break
+
+    if header_row_idx is None:
+        return records
+
+    current_glazing_type = ""
+    for r in range(header_row_idx + 1, len(df)):
+        row = df.iloc[r]
+        row_joined = " ".join(str(v).upper() for v in row.tolist() if not pd.isna(v))
+        if any(k in row_joined for k in ("SUB-TOTAL", "SUBTOTAL", "TOTAL AREA", "GRAND TOTAL")):
+            continue
+
+        if col_map["glazing"] is not None and col_map["glazing"] < len(row):
+            g_val = row.iloc[col_map["glazing"]]
+            if not pd.isna(g_val) and str(g_val).strip():
+                current_glazing_type = re.sub(r"\s+", " ", str(g_val)).strip()
+
+        if col_map["ref"] is None or col_map["ref"] >= len(row):
+            continue
+        ref_val = row.iloc[col_map["ref"]]
+        if pd.isna(ref_val) or not str(ref_val).strip():
+            continue
+
+        raw_ref = re.sub(r"\s+", " ", str(ref_val)).strip()
+        if raw_ref.upper() in ("DESIGN REF", "RECTANGULAR GLASS DETAILS"):
+            continue
+        if current_glazing_type and not is_valid_glass_text(current_glazing_type):
+            continue
+
+        width = safe_exact_integer(row.iloc[col_map["width"]]) if col_map["width"] is not None and col_map["width"] < len(row) else None
+        height = safe_exact_integer(row.iloc[col_map["height"]]) if col_map["height"] is not None and col_map["height"] < len(row) else None
+        qty = safe_exact_integer(row.iloc[col_map["qty"]]) if col_map["qty"] is not None and col_map["qty"] < len(row) else None
+        if width is None or height is None:
+            continue
+        if qty is None:
+            qty = 1
+
+        records.append(
+            GlassRecord(
+                WindowCode=raw_ref,
+                Width=int(width),
+                Height=int(height),
+                Qty=int(qty),
+                GlassType=re.sub(r"\s+", " ", current_glazing_type).strip() or "NOT SPECIFIED",
+                SourceFile=str(source_file),
+                SheetName=str(sheet_name),
+            )
+        )
+
+    return records
+
+
+def process_uploaded_files(uploaded_files: list, errors: Optional[List[str]] = None) -> pd.DataFrame:
     all_records: List[GlassRecord] = []
 
     for file in uploaded_files:
+        file_name = getattr(file, "name", "uploaded_file.xlsx")
         try:
-            file_name = getattr(file, "name", "uploaded_file.xlsx")
             workbook_dict = load_excel_with_calculated_values(file)
-            business_sheets = find_business_sheets(workbook_dict)
-            
-            for sheet_name, df in business_sheets:
-                records = parse_business_sheet(df, file_name, sheet_name)
-                all_records.extend(records)
+            if not workbook_dict:
+                if errors is not None:
+                    errors.append(f"{file_name}: No non-empty sheets found.")
+                continue
+
+            boq_sheets = {name for name, df in workbook_dict.items() if _is_boq_glazings_sheet(df, name)}
+            file_rows = 0
+
+            for sheet_name, df in workbook_dict.items():
+                if sheet_name in boq_sheets:
+                    parsed = _parse_boq_glazings_sheet(df, file_name, sheet_name)
+                else:
+                    business_sheets = find_business_sheets({sheet_name: df})
+                    parsed = []
+                    for b_sheet, b_df in business_sheets:
+                        parsed.extend(parse_business_sheet(b_df, file_name, b_sheet))
+                all_records.extend(parsed)
+                file_rows += len(parsed)
+
+            if file_rows == 0 and errors is not None:
+                errors.append(f"{file_name}: 0 rows extracted (sheets={list(workbook_dict.keys())}).")
         except Exception as e:
-            print(f"Error processing {getattr(file, 'name', 'file')}: {e}")
+            msg = f"{file_name}: {type(e).__name__}: {e}"
+            print(f"Error processing {msg}")
+            if errors is not None:
+                errors.append(msg)
 
     if not all_records:
         return pd.DataFrame(columns=["WindowCode", "Width", "Height", "Qty", "GlassType", "SourceFile", "SheetName"])
 
-    records_dict = [asdict(r) for r in all_records]
-    return pd.DataFrame(records_dict)
+    return pd.DataFrame([asdict(r) for r in all_records])
