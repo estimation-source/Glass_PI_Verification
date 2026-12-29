@@ -579,32 +579,60 @@ def parse_glazings_boq_sheet(
 
     return records
 
-def process_uploaded_files(uploaded_files: list) -> pd.DataFrame:
+def process_uploaded_files(uploaded_files: list, errors: Optional[List[str]] = None) -> pd.DataFrame:
     all_records: List[GlassRecord] = []
 
     for file in uploaded_files:
+        file_name = getattr(file, "name", "uploaded_file.xlsx")
         try:
-            file_name = getattr(file, "name", "uploaded_file.xlsx")
+            if hasattr(file, "seek"):
+                file.seek(0)
             workbook_dict = load_excel_with_calculated_values(file)
+            if not workbook_dict:
+                msg = f"{file_name}: No readable sheets found."
+                if errors is not None:
+                    errors.append(msg)
+                continue
+
             filtered_workbook: Dict[str, pd.DataFrame] = {}
+            boq_count = 0
 
             for sheet_name, df in workbook_dict.items():
                 if is_glazings_boq_sheet(df, sheet_name):
-                    all_records.extend(parse_glazings_boq_sheet(df, file_name, sheet_name))
+                    parsed = parse_glazings_boq_sheet(df, file_name, sheet_name)
+                    boq_count += len(parsed)
+                    all_records.extend(parsed)
                     continue
                 filtered_workbook[sheet_name] = df
 
+            biz_count = 0
             if filtered_workbook:
                 business_sheets = find_business_sheets(filtered_workbook)
                 for sheet_name, df in business_sheets:
                     records = parse_business_sheet(df, file_name, sheet_name)
+                    biz_count += len(records)
                     all_records.extend(records)
+
+            if boq_count == 0 and biz_count == 0 and errors is not None:
+                errors.append(
+                    f"{file_name}: 0 records matched (sheets: {list(workbook_dict.keys())})."
+                )
         except Exception as e:
-            print(f"Error processing {getattr(file, 'name', 'file')}: {e}")
+            msg = f"{file_name}: {type(e).__name__}: {e}"
+            print(f"Error processing {msg}")
+            if errors is not None:
+                errors.append(msg)
+        finally:
+            if hasattr(file, "seek"):
+                try:
+                    file.seek(0)
+                except Exception:
+                    pass
 
     if not all_records:
-        return pd.DataFrame(columns=["WindowCode", "Width", "Height", "Qty", "GlassType", "SourceFile", "SheetName"])
+        return pd.DataFrame(
+            columns=["WindowCode", "Width", "Height", "Qty", "GlassType", "SourceFile", "SheetName"]
+        )
 
     records_dict = [asdict(r) for r in all_records]
     return pd.DataFrame(records_dict)
-```[cite: 4, 6]
