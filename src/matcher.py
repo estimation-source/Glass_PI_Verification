@@ -34,7 +34,6 @@ def extract_glass_thickness(spec_str: Any) -> Optional[float]:
 
     text = str(spec_str).upper().strip()
 
-    # Matches numbers followed by optional space and MM, M.M., or MM.
     match = re.search(
         r"(\d+(?:\.\d+)?)\s*(?:MM|M\.M\.?|MM\.)",
         text
@@ -46,8 +45,6 @@ def extract_glass_thickness(spec_str: Any) -> Optional[float]:
         except ValueError:
             return None
 
-    # Fallback to standalone numbers in realistic glass thickness range
-    # (2mm to 35mm)
     match_fallback = re.search(
         r"\b(\d+(?:\.\d+)?)\b",
         text
@@ -67,9 +64,10 @@ def extract_glass_thickness(spec_str: Any) -> Optional[float]:
 
 
 def _expand_glass_abbreviations(text: str) -> str:
-    """Expand common glass abbreviations without altering existing keywords."""
-    expanded = re.sub(r"\bLAM\.?\b", "LAMINATED", text)
-    expanded = re.sub(r"\bTGH\.?\b|\bTOUGH\.?\b", "TOUGHENED", expanded)
+    """Expand common glass abbreviations even when followed by '.' or no space."""
+    expanded = str(text or "").upper()
+    expanded = re.sub(r"\bLAM(?:\.(?=\s|$)|(?=\b))", "LAMINATED", expanded)
+    expanded = re.sub(r"\bTGH(?:\.(?=\s|$)|(?=\b))|\bTOUGH(?:\.(?=\s|$)|(?=\b))", "TOUGHENED", expanded)
     expanded = re.sub(r"\bIGU\b|\bINSULAT(?:ING|ED)\b", "DGU", expanded)
     return expanded
 
@@ -113,31 +111,6 @@ def check_glass_spec_match(
 
     # =====================================================
     # 2. SPECIAL RULE
-    #
-    # Excel:
-    #   5 MM REFLECTIVE TOUGHENED
-    #
-    # PDF:
-    #   5MM REF IMPERIAL BLUE ST 720 SAINT GOBAIN WITH RG
-    #
-    # IMPORTANT:
-    # PDF colour can be ANYTHING.
-    #
-    # We ignore:
-    #   IMPERIAL
-    #   BLUE / GREEN / GREY / ANY COLOR
-    #   ST 720
-    #   SAINT GOBAIN
-    #   WITH RG
-    #
-    # Only these keywords are required:
-    #
-    # Excel:
-    #   5MM + REFLECTIVE + TOUGHENED
-    #
-    # PDF:
-    #   5MM + REF
-    #
     # =====================================================
 
     ex_compact = re.sub(
@@ -171,8 +144,6 @@ def check_glass_spec_match(
 
     # =====================================================
     # 3. NORMAL SPECIAL GLASS TYPE CHECK
-    #
-    # Existing logic preserved.
     # =====================================================
 
     keywords = [
@@ -191,6 +162,10 @@ def check_glass_spec_match(
 
         if (kw in ex) != (kw in pdf):
             return False
+
+    if "LAMINATED" in ex_compact or "LAMINATED" in pdf_compact:
+        if ex_mm and pdf_mm and float(ex_mm.group(1)) == float(pdf_mm.group(1)):
+            return True
 
     return True
 
@@ -247,20 +222,12 @@ def verify_pi_against_excel(
         else pd.DataFrame()
     )
 
-    # =====================================================
-    # TRACK MATCHES
-    # =====================================================
-
     matched_pdf_for_excel = {
         i: None
         for i in range(len(excel_df))
     }
 
     used_pdf_indices: Set[int] = set()
-
-    # =====================================================
-    # HELPER FUNCTION
-    # =====================================================
 
     def parse_row(
         df,
@@ -323,39 +290,30 @@ def verify_pi_against_excel(
         norm_code = normalize_text(code)
 
         try:
-
             w = (
                 int(float(row.get(w_col, 0)))
                 if pd.notna(row.get(w_col))
                 else 0
             )
-
         except ValueError:
-
             w = 0
 
         try:
-
             h = (
                 int(float(row.get(h_col, 0)))
                 if pd.notna(row.get(h_col))
                 else 0
             )
-
         except ValueError:
-
             h = 0
 
         try:
-
             qty = (
                 int(float(row.get(qty_col, 1)))
                 if pd.notna(row.get(qty_col))
                 else 1
             )
-
         except ValueError:
-
             qty = 1
 
         glass = str(
@@ -371,437 +329,141 @@ def verify_pi_against_excel(
             glass
         )
 
-    # =====================================================
-    # PARSE ALL ROWS UPFRONT
-    # =====================================================
-
     ex_parsed = [
-        parse_row(
-            excel_df,
-            i,
-            False
-        )
+        parse_row(excel_df, i, False)
         for i in range(len(excel_df))
     ]
 
     pdf_parsed = (
         [
-            parse_row(
-                pdf_df,
-                j,
-                True
-            )
+            parse_row(pdf_df, j, True)
             for j in range(len(pdf_df))
         ]
         if not pdf_df.empty
         else []
     )
 
-    # =====================================================
     # PASS 1
-    # Perfect Match
-    # Code + Size + Qty + Glass Spec
-    # =====================================================
-
     for i, ex in enumerate(ex_parsed):
-
         if matched_pdf_for_excel[i] is not None:
             continue
-
-        (
-            ex_norm,
-            _,
-            ex_w,
-            ex_h,
-            ex_qty,
-            ex_glass
-        ) = ex
-
+        ex_norm, _, ex_w, ex_h, ex_qty, ex_glass = ex
         for j, pdf in enumerate(pdf_parsed):
-
             if j in used_pdf_indices:
                 continue
-
-            (
-                pdf_norm,
-                _,
-                pdf_w,
-                pdf_h,
-                pdf_qty,
-                pdf_glass
-            ) = pdf
-
+            pdf_norm, _, pdf_w, pdf_h, pdf_qty, pdf_glass = pdf
             if ex_norm == pdf_norm:
-
-                dim_ok = (
-                    abs(ex_w - pdf_w) <= tolerance_mm
-                    and
-                    abs(ex_h - pdf_h) <= tolerance_mm
-                )
-
-                qty_ok = (
-                    ex_qty == pdf_qty
-                )
-
-                glass_ok, _ = compare_glass_specs(
-                    ex_glass,
-                    pdf_glass
-                )
-
-                if (
-                    dim_ok
-                    and qty_ok
-                    and glass_ok
-                ):
-
+                dim_ok = abs(ex_w - pdf_w) <= tolerance_mm and abs(ex_h - pdf_h) <= tolerance_mm
+                qty_ok = ex_qty == pdf_qty
+                glass_ok, _ = compare_glass_specs(ex_glass, pdf_glass)
+                if dim_ok and qty_ok and glass_ok:
                     matched_pdf_for_excel[i] = j
                     used_pdf_indices.add(j)
-
                     break
 
-    # =====================================================
     # PASS 2
-    # Size & Glass Match
-    # Code + Size + Glass Spec
-    # =====================================================
-
     for i, ex in enumerate(ex_parsed):
-
         if matched_pdf_for_excel[i] is not None:
             continue
-
-        (
-            ex_norm,
-            _,
-            ex_w,
-            ex_h,
-            _,
-            ex_glass
-        ) = ex
-
+        ex_norm, _, ex_w, ex_h, _, ex_glass = ex
         for j, pdf in enumerate(pdf_parsed):
-
             if j in used_pdf_indices:
                 continue
-
-            (
-                pdf_norm,
-                _,
-                pdf_w,
-                pdf_h,
-                _,
-                pdf_glass
-            ) = pdf
-
+            pdf_norm, _, pdf_w, pdf_h, _, pdf_glass = pdf
             if ex_norm == pdf_norm:
-
-                dim_ok = (
-                    abs(ex_w - pdf_w) <= tolerance_mm
-                    and
-                    abs(ex_h - pdf_h) <= tolerance_mm
-                )
-
-                glass_ok, _ = compare_glass_specs(
-                    ex_glass,
-                    pdf_glass
-                )
-
-                if (
-                    dim_ok
-                    and glass_ok
-                ):
-
+                dim_ok = abs(ex_w - pdf_w) <= tolerance_mm and abs(ex_h - pdf_h) <= tolerance_mm
+                glass_ok, _ = compare_glass_specs(ex_glass, pdf_glass)
+                if dim_ok and glass_ok:
                     matched_pdf_for_excel[i] = j
                     used_pdf_indices.add(j)
-
                     break
 
-    # =====================================================
     # PASS 3
-    # Dimension Match
-    # Code + Size Match
-    # =====================================================
-
     for i, ex in enumerate(ex_parsed):
-
         if matched_pdf_for_excel[i] is not None:
             continue
-
-        (
-            ex_norm,
-            _,
-            ex_w,
-            ex_h,
-            _,
-            _
-        ) = ex
-
+        ex_norm, _, ex_w, ex_h, _, _ = ex
         for j, pdf in enumerate(pdf_parsed):
-
             if j in used_pdf_indices:
                 continue
-
-            (
-                pdf_norm,
-                _,
-                pdf_w,
-                pdf_h,
-                _,
-                _
-            ) = pdf
-
+            pdf_norm, _, pdf_w, pdf_h, _, _ = pdf
             if ex_norm == pdf_norm:
-
-                dim_ok = (
-                    abs(ex_w - pdf_w) <= tolerance_mm
-                    and
-                    abs(ex_h - pdf_h) <= tolerance_mm
-                )
-
+                dim_ok = abs(ex_w - pdf_w) <= tolerance_mm and abs(ex_h - pdf_h) <= tolerance_mm
                 if dim_ok:
-
                     matched_pdf_for_excel[i] = j
                     used_pdf_indices.add(j)
-
                     break
 
-    # =====================================================
     # PASS 4
-    # Rotated Size Match
-    # Width <-> Height flipped
-    # =====================================================
-
     for i, ex in enumerate(ex_parsed):
-
         if matched_pdf_for_excel[i] is not None:
             continue
-
-        (
-            ex_norm,
-            _,
-            ex_w,
-            ex_h,
-            _,
-            _
-        ) = ex
-
+        ex_norm, _, ex_w, ex_h, _, _ = ex
         for j, pdf in enumerate(pdf_parsed):
-
             if j in used_pdf_indices:
                 continue
-
-            (
-                pdf_norm,
-                _,
-                pdf_w,
-                pdf_h,
-                _,
-                _
-            ) = pdf
-
+            pdf_norm, _, pdf_w, pdf_h, _, _ = pdf
             if ex_norm == pdf_norm:
-
-                rotated_dim_ok = (
-                    abs(ex_w - pdf_h) <= tolerance_mm
-                    and
-                    abs(ex_h - pdf_w) <= tolerance_mm
-                )
-
+                rotated_dim_ok = abs(ex_w - pdf_h) <= tolerance_mm and abs(ex_h - pdf_w) <= tolerance_mm
                 if rotated_dim_ok:
-
                     matched_pdf_for_excel[i] = j
                     used_pdf_indices.add(j)
-
                     break
 
-    # =====================================================
     # PASS 5
-    # Window Code Match
-    # Fallback for dimension mismatch
-    # =====================================================
-
     for i, ex in enumerate(ex_parsed):
-
         if matched_pdf_for_excel[i] is not None:
             continue
-
         ex_norm = ex[0]
-
         for j, pdf in enumerate(pdf_parsed):
-
             if j in used_pdf_indices:
                 continue
-
             pdf_norm = pdf[0]
-
             if ex_norm == pdf_norm:
-
                 matched_pdf_for_excel[i] = j
                 used_pdf_indices.add(j)
-
                 break
-
-    # =====================================================
-    # CONSTRUCT VERIFICATION REPORT
-    # =====================================================
 
     results = []
 
     for i, ex in enumerate(ex_parsed):
-
-        (
-            _,
-            ex_code,
-            ex_w,
-            ex_h,
-            ex_qty,
-            ex_glass
-        ) = ex
-
+        _, ex_code, ex_w, ex_h, ex_qty, ex_glass = ex
         j = matched_pdf_for_excel[i]
 
-        # -------------------------------------------------
-        # NOT FOUND
-        # -------------------------------------------------
-
         if j is None:
-
             status = "❌ NOT FOUND IN PDF"
-
-            remark = (
-                "Window Code not present in PDF"
-            )
-
-            (
-                pdf_code,
-                pdf_w,
-                pdf_h,
-                pdf_qty,
-                pdf_glass
-            ) = (
-                "-",
-                "-",
-                "-",
-                "-",
-                "-"
-            )
-
-        # -------------------------------------------------
-        # FOUND
-        # -------------------------------------------------
-
+            remark = "Window Code not present in PDF"
+            pdf_code = pdf_w = pdf_h = pdf_qty = pdf_glass = "-"
         else:
-
-            (
-                _,
-                pdf_code,
-                pdf_w,
-                pdf_h,
-                pdf_qty,
-                pdf_glass
-            ) = pdf_parsed[j]
-
-            # ---------------------------------------------
-            # DIMENSION CHECK
-            # ---------------------------------------------
+            _, pdf_code, pdf_w, pdf_h, pdf_qty, pdf_glass = pdf_parsed[j]
 
             dim_match = (
-                (
-                    abs(ex_w - pdf_w)
-                    <= tolerance_mm
-                    and
-                    abs(ex_h - pdf_h)
-                    <= tolerance_mm
-                )
+                (abs(ex_w - pdf_w) <= tolerance_mm and abs(ex_h - pdf_h) <= tolerance_mm)
                 or
-                (
-                    abs(ex_w - pdf_h)
-                    <= tolerance_mm
-                    and
-                    abs(ex_h - pdf_w)
-                    <= tolerance_mm
-                )
+                (abs(ex_w - pdf_h) <= tolerance_mm and abs(ex_h - pdf_w) <= tolerance_mm)
             )
+            qty_match = ex_qty == pdf_qty
+            glass_match, glass_remark = compare_glass_specs(ex_glass, pdf_glass)
 
-            # ---------------------------------------------
-            # QTY CHECK
-            # ---------------------------------------------
-
-            qty_match = (
-                ex_qty == pdf_qty
-            )
-
-            # ---------------------------------------------
-            # GLASS CHECK
-            # ---------------------------------------------
-
-            glass_match, glass_remark = (
-                compare_glass_specs(
-                    ex_glass,
-                    pdf_glass
-                )
-            )
-
-            # ---------------------------------------------
-            # FINAL STATUS
-            # ---------------------------------------------
-
-            if (
-                dim_match
-                and qty_match
-                and glass_match
-            ):
-
+            if dim_match and qty_match and glass_match:
                 status = "✅ MATCHED"
-
-                remark = (
-                    "All parameters matched"
-                )
-
+                remark = "All parameters matched"
             elif not dim_match:
-
-                status = (
-                    "⚠️ DIMENSION MISMATCH"
-                )
-
-                remark = (
-                    f"Excel: {ex_w}x{ex_h} | "
-                    f"PDF: {pdf_w}x{pdf_h}"
-                )
-
+                status = "⚠️ DIMENSION MISMATCH"
+                remark = f"Excel: {ex_w}x{ex_h} | PDF: {pdf_w}x{pdf_h}"
             elif not qty_match:
-
-                status = (
-                    "⚠️ QTY MISMATCH"
-                )
-
-                remark = (
-                    f"Excel Qty: {ex_qty} | "
-                    f"PDF Qty: {pdf_qty}"
-                )
-
+                status = "⚠️ QTY MISMATCH"
+                remark = f"Excel Qty: {ex_qty} | PDF Qty: {pdf_qty}"
             elif not glass_match:
-
-                status = (
-                    "⚠️ GLASS SPEC MISMATCH"
-                )
-
+                status = "⚠️ GLASS SPEC MISMATCH"
                 remark = glass_remark
-
-        # -------------------------------------------------
-        # RESULT ROW
-        # -------------------------------------------------
 
         results.append(
             {
                 "Window Code (Excel)": ex_code,
                 "Window Code (PDF)": pdf_code,
                 "Excel Size": f"{ex_w} x {ex_h}",
-                "PDF Size": (
-                    f"{pdf_w} x {pdf_h}"
-                    if pdf_w != "-"
-                    else "-"
-                ),
+                "PDF Size": f"{pdf_w} x {pdf_h}" if pdf_w != "-" else "-",
                 "Excel Qty": ex_qty,
                 "PDF Qty": pdf_qty,
                 "Glass Spec (Excel)": ex_glass,
