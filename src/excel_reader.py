@@ -405,7 +405,15 @@ def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
 def _extract_client_initials(source_file: str) -> str:
     base = re.sub(r"\.(xlsx|xls)$", "", str(source_file or ""), flags=re.IGNORECASE)
     client_part = base.split("--", 1)[0].strip()
-    client_part = re.sub(r"^(MR\.?|MRS\.?|MS\.?|DR\.?|SHRI|SMT\.?)\s+", "", client_part, flags=re.IGNORECASE)
+    # Comma nantar cha part ignore kara (e.g. "Mr.Gandhi, Rajgruhi" -> "Mr.Gandhi")
+    client_part = client_part.split(",", 1)[0].strip()
+    # MR., Mrs., MS., DR., SHRI, SMT prefixes ignore kara (dot optional)
+    client_part = re.sub(
+        r"^(?:MR|MRS|MS|DR|SHRI|SMT)\.?(?:\s+|[.])+ ",
+        "",
+        client_part + " ",
+        flags=re.IGNORECASE,
+    ).strip()
     tokens = re.findall(r"[A-Za-z]+", client_part)
     if not tokens:
         return ""
