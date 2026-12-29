@@ -282,7 +282,8 @@ if btn_extract_ex:
                 st.toast(f"Successfully extracted {len(excel_df)} rows from Excel!", icon="✅")
             else:
                 st.session_state.pop("excel_df", None)
-                st.error("Could not extract valid data from Excel file(s).")
+                names = ", ".join(getattr(f, "name", "file") for f in uploaded_excel_files)
+                st.error(f"Could not extract valid data from Excel file(s): {names}")
     else:
         st.warning("Please upload Excel file(s) first.")
 
@@ -459,95 +460,3 @@ if 'verification_df' in st.session_state and not st.session_state["verification_
             color="Status",
             color_discrete_map={
                 "✅ MATCHED": "#10b981",
-                "⚠️ DIMENSION MISMATCH": "#f59e0b",
-                "⚠️ QTY MISMATCH": "#eab308",
-                "⚠️ GLASS SPEC MISMATCH": "#ef4444",
-                "❌ NOT FOUND IN PDF": "#6b7280"
-            }
-        )
-        
-        fig_pie.update_traces(
-            textinfo='none',
-            hoverinfo='none',
-            marker=dict(line=dict(color='#ffffff', width=2))
-        )
-
-        fig_pie.add_annotation(
-            xref="paper", yref="paper",
-            x=0.5,
-            y=0.10,
-            text=f"<b>MATCHED</b><br><b>{matched_count} Items</b> ({matched_pct:.2f}%)",
-            showarrow=True,
-            arrowhead=2,
-            arrowsize=1,
-            arrowwidth=2,
-            arrowcolor="#10b981",
-            ax=0,
-            ay=25,
-            bordercolor="#10b981",
-            borderwidth=2,
-            borderpad=6,
-            bgcolor="#ffffff",
-            font=dict(color="#000000", size=11, family="Inter, sans-serif"),
-            align="center"
-        )
-
-        fig_pie.update_layout(
-            showlegend=False, 
-            height=320, 
-            margin=dict(t=10, b=20, l=10, r=10),
-            paper_bgcolor='rgba(0,0,0,0)',
-            plot_bgcolor='rgba(0,0,0,0)'
-        )
-        st.plotly_chart(fig_pie, use_container_width=True)
-
-    with c2:
-        st.markdown("<h5 style='color: #334155; font-weight: 600; margin-bottom: 12px;'>Breakdown by Issue Type</h5>", unsafe_allow_html=True)
-        mismatch_df = df_res[df_res["Verification Status"] != "✅ MATCHED"]
-        
-        if mismatch_df.empty:
-            st.markdown("""
-                <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 20px; text-align: left; margin-top: 10px;">
-                    <p style="color: #15803d; font-size: 14px; font-weight: 600; margin: 0;"> Perfect 100% Match! No mismatches to display.</p>
-                </div>
-            """, unsafe_allow_html=True)
-        else:
-            bar_data = mismatch_df["Verification Status"].value_counts().reset_index()
-            bar_data.columns = ["Issue Type", "Count"]
-
-            fig_bar = px.bar(
-                bar_data, 
-                x="Issue Type", 
-                y="Count", 
-                color="Issue Type",
-                text="Count",
-                color_discrete_sequence=px.colors.qualitative.Set2
-            )
-            fig_bar.update_layout(
-                xaxis_title="", 
-                yaxis_title="Count", 
-                showlegend=False, 
-                height=280,
-                margin=dict(t=10, b=10, l=10, r=10),
-                paper_bgcolor='rgba(0,0,0,0)',
-                plot_bgcolor='rgba(0,0,0,0)'
-            )
-            st.plotly_chart(fig_bar, use_container_width=True)
-
-    # Detailed Table Section
-    st.markdown("<br>", unsafe_allow_html=True)
-    st.markdown("<h4 style='color: #1e293b; font-weight: 700;'>📑 Detailed Verification Results</h4>", unsafe_allow_html=True)
-    
-    col_f1, col_f2 = st.columns([2, 3])
-    with col_f1:
-        selected_status = st.selectbox(
-            "Filter Results by Status:", 
-            options=["ALL"] + list(df_res["Verification Status"].unique())
-        )
-
-    if selected_status != "ALL":
-        display_df = df_res[df_res["Verification Status"] == selected_status]
-    else:
-        display_df = df_res
-
-    st.dataframe(display_df, use_container_width=True, height=400)
