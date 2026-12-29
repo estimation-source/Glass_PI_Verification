@@ -1,4 +1,3 @@
-import base64
 import os
 import sys
 import pandas as pd
@@ -11,6 +10,7 @@ ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
+import src.excel_reader as excel_reader_mod
 from src.excel_reader import process_uploaded_files
 from src.pdf_reader import read_pdf
 from verifier import verify_pi_against_excel
@@ -22,14 +22,29 @@ st.set_page_config(
     page_title="WIN-SQUARE | Glass PI Verification System",
     page_icon="🔍",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
 # ============================================================
-# 2. FIX CSS: Header चालू ठेवून Sidebar Toggle Button Visible ठेवणे
+# 2. FIX CSS: Header & Sidebar Toggle + Button Styling
 # ============================================================
-st.markdown("""
+st.markdown(
+    """
     <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+    html, body, [class*="css"] {
+        font-family: 'Inter', sans-serif;
+        background-color: #f4f6f9;
+        color: #334155;
+    }
+
+    .main .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 2rem;
+        max-width: 98%;
+    }
+
     header[data-testid="stHeader"] {
         z-index: 99999 !important;
         background: transparent !important;
@@ -59,46 +74,17 @@ st.markdown("""
     }
 
     [data-testid="stStatusWidget"],
-    #MainMenu, 
+    #MainMenu,
     footer {
         display: none !important;
         visibility: hidden !important;
-    }
-    </style>
-""", unsafe_allow_html=True)
-
-# State Management Initialization
-if "excel_uploader_key" not in st.session_state:
-    st.session_state["excel_uploader_key"] = 0
-
-if "pdf_uploader_key" not in st.session_state:
-    st.session_state["pdf_uploader_key"] = 0
-
-# ============================================================
-# 3. UI LAYOUT, FONTS & EXACT BUTTON CSS
-# ============================================================
-st.markdown(
-    """
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-    
-    html, body, [class*="css"] {
-        font-family: 'Inter', sans-serif;
-        background-color: #f4f6f9;
-        color: #334155;
-    }
-
-    .main .block-container {
-        padding-top: 1.5rem;
-        padding-bottom: 2rem;
-        max-width: 98%;
     }
 
     [data-testid="stSidebar"] {
         background-color: #f1f5f9;
         border-right: 1px solid #e2e8f0;
     }
-    
+
     .quick-guide-title {
         font-size: 15px;
         font-weight: 700;
@@ -106,7 +92,7 @@ st.markdown(
         margin-top: 15px;
         margin-bottom: 12px;
     }
-    
+
     .quick-guide-step {
         font-size: 13px;
         color: #475569;
@@ -149,39 +135,30 @@ st.markdown(
         gap: 8px;
     }
 
-    /* PRIMARY BLUE BUTTON - COMPACT & NORMAL FONT WEIGHT */
     div.stButton > button[kind="primary"] {
         background-color: #2563eb !important;
-        background: #2563eb !important;
         border: 1px solid #2563eb !important;
         color: #ffffff !important;
         border-radius: 6px !important;
         height: 38px !important;
         padding: 0 16px !important;
-        box-shadow: 0 1px 2px rgba(37, 99, 235, 0.2) !important;
     }
     div.stButton > button[kind="primary"]:hover {
         background-color: #1d4ed8 !important;
-        background: #1d4ed8 !important;
     }
 
-    /* SECONDARY RED BUTTON - COMPACT & NORMAL FONT WEIGHT */
     div.stButton > button[kind="secondary"] {
         background-color: #dc2626 !important;
-        background: #dc2626 !important;
         border: 1px solid #dc2626 !important;
         color: #ffffff !important;
         border-radius: 6px !important;
         height: 38px !important;
         padding: 0 16px !important;
-        box-shadow: 0 1px 2px rgba(220, 38, 38, 0.2) !important;
     }
     div.stButton > button[kind="secondary"]:hover {
         background-color: #b91c1c !important;
-        background: #b91c1c !important;
     }
 
-    /* FORCE NORMAL WEIGHT (NOT BOLD) & WHITE TEXT */
     div.stButton > button p, div.stButton > button span {
         color: #ffffff !important;
         font-weight: 500 !important;
@@ -192,13 +169,19 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-def get_image_path(filename):
+# State Management Initialization
+st.session_state.setdefault("excel_uploader_key", 0)
+st.session_state.setdefault("pdf_uploader_key", 0)
+
+
+def get_image_path(filename: str) -> str:
     if hasattr(sys, "_MEIPASS"):
         return os.path.join(sys._MEIPASS, filename)
-    return os.path.join(os.path.abspath("."), filename)
+    return os.path.join(ROOT_DIR, filename)
+
 
 # =========================================================
-# SIDEBAR STRUCTURE MATCH
+# SIDEBAR
 # =========================================================
 with st.sidebar:
     logo_file = get_image_path("logo.png")
@@ -208,7 +191,7 @@ with st.sidebar:
             st.image(Image.open(logo_file), width=110)
     else:
         st.markdown("<h2 style='text-align: center; color:#1e293b;'><b>win square</b></h2>", unsafe_allow_html=True)
-    
+
     st.markdown("---")
     st.markdown("<div class='quick-guide-title'>💡 Quick Guide</div>", unsafe_allow_html=True)
     st.markdown(
@@ -219,7 +202,7 @@ with st.sidebar:
         <div class='quick-guide-step'><b>4.</b> Click <b>Extract PDF Data</b>.</div>
         <div class='quick-guide-step'><b>5.</b> Run <b>Verify Data</b> to view mismatch analytics.</div>
         """,
-        unsafe_allow_html=True
+        unsafe_allow_html=True,
     )
 
 # =========================================================
@@ -247,18 +230,17 @@ uploaded_excel_files = st.file_uploader(
     type=["xlsx", "xls"],
     accept_multiple_files=True,
     key=f"excel_uploader_{st.session_state['excel_uploader_key']}",
-    label_visibility="collapsed"
+    label_visibility="collapsed",
 )
 
 st.markdown("<br>", unsafe_allow_html=True)
-
 col_ex1, col_ex2, _ = st.columns([1, 1, 6])
 
 with col_ex1:
-    btn_extract_ex = st.button("🔗 Extract Excel Data", type="primary", use_container_width=False)
+    btn_extract_ex = st.button("🔗 Extract Excel Data", type="primary")
 
 with col_ex2:
-    btn_reset_ex = st.button("🗑️ Reset Excel", type="secondary", use_container_width=False)
+    btn_reset_ex = st.button("🗑️ Reset Excel", type="secondary")
 
 if btn_extract_ex:
     if uploaded_excel_files:
@@ -275,6 +257,9 @@ if btn_extract_ex:
                 excel_df = process_uploaded_files(uploaded_excel_files, errors=parse_errors)
             except TypeError:
                 excel_df = process_uploaded_files(uploaded_excel_files)
+            except Exception as exc:
+                excel_df = pd.DataFrame()
+                parse_errors.append(f"{type(exc).__name__}: {exc}")
 
             st.session_state["excel_parse_errors"] = parse_errors
             if excel_df is not None and not excel_df.empty:
@@ -290,11 +275,15 @@ if btn_extract_ex:
 if st.session_state.get("excel_parse_errors"):
     st.warning("\n".join(st.session_state["excel_parse_errors"]))
 
+if "excel_df" not in st.session_state and uploaded_excel_files:
+    with st.expander("🛠️ Reader Diagnostics", expanded=False):
+        st.write("Reader module:", getattr(excel_reader_mod, "__file__", "unknown"))
+        st.write("Supports BOQ parser:", hasattr(excel_reader_mod, "_parse_boq_glazings_sheet"))
+
 if btn_reset_ex:
     st.session_state["excel_uploader_key"] += 1
-    st.session_state.pop("excel_df", None)
-    st.session_state.pop("excel_parse_errors", None)
-    st.session_state.pop("verification_df", None)
+    for k in ("excel_df", "excel_parse_errors", "verification_df"):
+        st.session_state.pop(k, None)
     st.rerun()
 
 if "excel_df" in st.session_state and not st.session_state["excel_df"].empty:
@@ -313,29 +302,28 @@ uploaded_pdf_files = st.file_uploader(
     type=["pdf"],
     accept_multiple_files=True,
     key=f"pdf_uploader_{st.session_state['pdf_uploader_key']}",
-    label_visibility="collapsed"
+    label_visibility="collapsed",
 )
 
 st.markdown("<br>", unsafe_allow_html=True)
-
 col_pdf1, col_pdf2, _ = st.columns([1, 1, 6])
 
 with col_pdf1:
-    btn_extract_pdf = st.button("🔍 Extract PDF Data", type="primary", use_container_width=False)
+    btn_extract_pdf = st.button("🔍 Extract PDF Data", type="primary")
 
 with col_pdf2:
-    btn_reset_pdf = st.button("🗑️ Reset PDF", type="secondary", use_container_width=False)
+    btn_reset_pdf = st.button("🗑️ Reset PDF", type="secondary")
 
 if btn_extract_pdf:
     if uploaded_pdf_files:
         pdf_dfs = []
         with st.spinner("Extracting Data from PDF(s)..."):
             for pdf_file in uploaded_pdf_files:
-                temp_path = f"temp_{pdf_file.name}"
+                temp_path = os.path.join(ROOT_DIR, f"temp_{pdf_file.name}")
                 try:
                     with open(temp_path, "wb") as f:
                         f.write(pdf_file.getbuffer())
-                    
+
                     df_pdf = read_pdf(temp_path)
                     if df_pdf is not None and not df_pdf.empty:
                         pdf_dfs.append(df_pdf)
@@ -354,8 +342,8 @@ if btn_extract_pdf:
 
 if btn_reset_pdf:
     st.session_state["pdf_uploader_key"] += 1
-    st.session_state.pop("pdf_df", None)
-    st.session_state.pop("verification_df", None)
+    for k in ("pdf_df", "verification_df"):
+        st.session_state.pop(k, None)
     st.rerun()
 
 if "pdf_df" in st.session_state and not st.session_state["pdf_df"].empty:
@@ -377,178 +365,64 @@ if not excel_ready or not pdf_ready:
 else:
     col_v1, _ = st.columns([1, 7])
     with col_v1:
-        btn_verify = st.button("⚡ Run Verification", type="primary", use_container_width=False)
-    
+        btn_verify = st.button("⚡ Run Verification", type="primary")
+
     if btn_verify:
         with st.spinner("Matching and Verifying Data..."):
             v_df = verify_pi_against_excel(
-                st.session_state["excel_df"], 
-                st.session_state["pdf_df"]
+                st.session_state["excel_df"],
+                st.session_state["pdf_df"],
             )
             st.session_state["verification_df"] = v_df
 
 # ============================================================
-# VERIFICATION SUMMARY & ANALYTICS DASHBOARD (UPDATED DASHBOARD UI)
+# VERIFICATION SUMMARY & ANALYTICS DASHBOARD
 # ============================================================
-if 'verification_df' in st.session_state and not st.session_state["verification_df"].empty:
+if "verification_df" in st.session_state and not st.session_state["verification_df"].empty:
     df_res = st.session_state["verification_df"]
 
     st.markdown("<br>", unsafe_allow_html=True)
-    st.markdown("""
-        <h3 style="color: #0f172a; font-family: 'Poppins', sans-serif; font-size: 20px; font-weight: 700; margin-top: 0; margin-bottom: 20px;">
-            📊 Verification Summary & Analytics
-        </h3>
-    """, unsafe_allow_html=True)
+    st.markdown(
+        "<h3 style='color: #0f172a; font-size: 20px; font-weight: 700; margin-bottom: 20px;'>📊 Verification Summary & Analytics</h3>",
+        unsafe_allow_html=True,
+    )
 
     total_items = len(df_res)
     exact_matches = len(df_res[df_res["Verification Status"] == "✅ MATCHED"])
     mismatches = total_items - exact_matches
     match_percentage = (exact_matches / total_items) * 100 if total_items > 0 else 0
 
-    # Summary Cards
     col1, col2, col3, _ = st.columns([1.2, 1.2, 1.2, 2.4])
-    
     with col1:
-        st.markdown(f"""
-            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 20px;">
-                <p style="color: #64748b; font-size: 12px; font-weight: 700; margin: 0; text-transform: uppercase; letter-spacing: 0.5px;">TOTAL BOQ ITEMS</p>
-                <h2 style="color: #0f172a; font-size: 32px; font-weight: 700; margin: 4px 0 0 0;">{total_items}</h2>
-            </div>
-        """, unsafe_allow_html=True)
-
+        st.metric("TOTAL BOQ ITEMS", total_items)
     with col2:
-        st.markdown(f"""
-            <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 16px 20px;">
-                <p style="color: #166534; font-size: 12px; font-weight: 700; margin: 0; text-transform: uppercase; letter-spacing: 0.5px;">EXACT MATCHES</p>
-                <div style="display: flex; align-items: baseline; gap: 8px;">
-                    <h2 style="color: #15803d; font-size: 32px; font-weight: 700; margin: 4px 0 0 0;">{exact_matches}</h2>
-                    <span style="color: #166534; font-weight: 600; font-size: 13px;">↑ {match_percentage:.1f}%</span>
-                </div>
-            </div>
-        """, unsafe_allow_html=True)
-
+        st.metric("EXACT MATCHES", exact_matches, delta=f"{match_percentage:.1f}%")
     with col3:
-        bg_color = "#fef2f2" if mismatches > 0 else "#f8fafc"
-        border_color = "#fecaca" if mismatches > 0 else "#e2e8f0"
-        text_color = "#991b1b" if mismatches > 0 else "#64748b"
-        num_color = "#dc2626" if mismatches > 0 else "#0f172a"
-
-        st.markdown(f"""
-            <div style="background: {bg_color}; border: 1px solid {border_color}; border-radius: 12px; padding: 16px 20px;">
-                <p style="color: {text_color}; font-size: 12px; font-weight: 700; margin: 0; text-transform: uppercase; letter-spacing: 0.5px;">MISMATCHES / MISSING</p>
-                <h2 style="color: {num_color}; font-size: 32px; font-weight: 700; margin: 4px 0 0 0;">{mismatches}</h2>
-            </div>
-        """, unsafe_allow_html=True)
-
-    st.markdown("<br>", unsafe_allow_html=True)
+        st.metric("MISMATCHES / MISSING", mismatches)
 
     c1, c2 = st.columns([1, 1])
-
     with c1:
-        st.markdown("<h5 style='color: #334155; font-weight: 600; margin-bottom: 12px;'>Overall Verification Status</h5>", unsafe_allow_html=True)
         status_counts = df_res["Verification Status"].value_counts().reset_index()
         status_counts.columns = ["Status", "Count"]
-
-        matched_count = status_counts[status_counts["Status"] == "✅ MATCHED"]["Count"].sum() if "✅ MATCHED" in status_counts["Status"].values else 0
-        matched_pct = (matched_count / status_counts["Count"].sum() * 100) if status_counts["Count"].sum() > 0 else 0
-
-        fig_pie = px.pie(
-            status_counts, 
-            values="Count", 
-            names="Status", 
-            hole=0.6,
-            color="Status",
-            color_discrete_map={
-                "✅ MATCHED": "#10b981",
-                "⚠️ DIMENSION MISMATCH": "#f59e0b",
-                "⚠️ QTY MISMATCH": "#eab308",
-                "⚠️ GLASS SPEC MISMATCH": "#ef4444",
-                "❌ NOT FOUND IN PDF": "#6b7280"
-            }
-        )
-        
-        fig_pie.update_traces(
-            textinfo='none',
-            hoverinfo='none',
-            marker=dict(line=dict(color='#ffffff', width=2))
-        )
-
-        fig_pie.add_annotation(
-            xref="paper", yref="paper",
-            x=0.5,
-            y=0.10,
-            text=f"<b>MATCHED</b><br><b>{matched_count} Items</b> ({matched_pct:.2f}%)",
-            showarrow=True,
-            arrowhead=2,
-            arrowsize=1,
-            arrowwidth=2,
-            arrowcolor="#10b981",
-            ax=0,
-            ay=25,
-            bordercolor="#10b981",
-            borderwidth=2,
-            borderpad=6,
-            bgcolor="#ffffff",
-            font=dict(color="#000000", size=11, family="Inter, sans-serif"),
-            align="center"
-        )
-
-        fig_pie.update_layout(
-            showlegend=False, 
-            height=320, 
-            margin=dict(t=10, b=20, l=10, r=10),
-            paper_bgcolor='rgba(0,0,0,0)',
-            plot_bgcolor='rgba(0,0,0,0)'
-        )
+        fig_pie = px.pie(status_counts, values="Count", names="Status", hole=0.6)
+        fig_pie.update_layout(showlegend=True, height=320)
         st.plotly_chart(fig_pie, use_container_width=True)
 
     with c2:
-        st.markdown("<h5 style='color: #334155; font-weight: 600; margin-bottom: 12px;'>Breakdown by Issue Type</h5>", unsafe_allow_html=True)
         mismatch_df = df_res[df_res["Verification Status"] != "✅ MATCHED"]
-        
         if mismatch_df.empty:
-            st.markdown("""
-                <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 20px; text-align: left; margin-top: 10px;">
-                    <p style="color: #15803d; font-size: 14px; font-weight: 600; margin: 0;"> Perfect 100% Match! No mismatches to display.</p>
-                </div>
-            """, unsafe_allow_html=True)
+            st.success("Perfect 100% Match! No mismatches to display.")
         else:
             bar_data = mismatch_df["Verification Status"].value_counts().reset_index()
             bar_data.columns = ["Issue Type", "Count"]
-
-            fig_bar = px.bar(
-                bar_data, 
-                x="Issue Type", 
-                y="Count", 
-                color="Issue Type",
-                text="Count",
-                color_discrete_sequence=px.colors.qualitative.Set2
-            )
-            fig_bar.update_layout(
-                xaxis_title="", 
-                yaxis_title="Count", 
-                showlegend=False, 
-                height=280,
-                margin=dict(t=10, b=10, l=10, r=10),
-                paper_bgcolor='rgba(0,0,0,0)',
-                plot_bgcolor='rgba(0,0,0,0)'
-            )
+            fig_bar = px.bar(bar_data, x="Issue Type", y="Count", color="Issue Type", text="Count")
+            fig_bar.update_layout(showlegend=False, height=320)
             st.plotly_chart(fig_bar, use_container_width=True)
 
-    # Detailed Table Section
-    st.markdown("<br>", unsafe_allow_html=True)
     st.markdown("<h4 style='color: #1e293b; font-weight: 700;'>📑 Detailed Verification Results</h4>", unsafe_allow_html=True)
-    
-    col_f1, col_f2 = st.columns([2, 3])
-    with col_f1:
-        selected_status = st.selectbox(
-            "Filter Results by Status:", 
-            options=["ALL"] + list(df_res["Verification Status"].unique())
-        )
-
-    if selected_status != "ALL":
-        display_df = df_res[df_res["Verification Status"] == selected_status]
-    else:
-        display_df = df_res
-
+    selected_status = st.selectbox(
+        "Filter Results by Status:",
+        options=["ALL"] + list(df_res["Verification Status"].unique()),
+    )
+    display_df = df_res if selected_status == "ALL" else df_res[df_res["Verification Status"] == selected_status]
     st.dataframe(display_df, use_container_width=True, height=400)
