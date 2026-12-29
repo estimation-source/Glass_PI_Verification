@@ -406,10 +406,10 @@ def _extract_client_initials(source_file: str) -> str:
     base = re.sub(r"\.(xlsx|xls)$", "", str(source_file or ""), flags=re.IGNORECASE)
     client_part = base.split("--", 1)[0].strip()
 
-    # Comma nantar cha bhag ignore kara (e.g. "Mr. RAM KAPOOR, pune" -> "Mr. RAM KAPOOR")
+    # Comma nantar cha bhag ignore kara (e.g. "MRS.GANDHI, RAJGRUHI" -> "MRS.GANDHI")
     client_part = client_part.split(",", 1)[0].strip()
 
-    # Titles (MR., MRS., MS., DR., SHRI, SMT) space aso kiwa naso kadha
+    # Space aso kiwa naso, title prefixes (MR., MRS, MS., DR., SHRI, SMT) kadha
     title_pattern = re.compile(
         r"^(?:MR|MRS|MS|MISS|DR|PROF|SHRI|SMT)\.?\s*(?:&\s*)?",
         flags=re.IGNORECASE,
@@ -420,11 +420,10 @@ def _extract_client_initials(source_file: str) -> str:
             break
         client_part = updated
 
-    # Fakt pahila word (initial word) ghyaycha ani tyache first letter
-    match = re.search(r"[A-Za-z]+", client_part)
-    if not match:
+    tokens = re.findall(r"[A-Za-z]+", client_part)
+    if not tokens:
         return ""
-    return match.group(0)[0].upper()
+    return "".join(tok[0].upper() for tok in tokens)
 
 
 def _format_boq_window_code(raw_ref: str, source_file: str) -> str:
