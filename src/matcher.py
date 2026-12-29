@@ -66,6 +66,14 @@ def extract_glass_thickness(spec_str: Any) -> Optional[float]:
     return None
 
 
+def _expand_glass_abbreviations(text: str) -> str:
+    """Expand common glass abbreviations without altering existing keywords."""
+    expanded = re.sub(r"\bLAM\.?\b", "LAMINATED", text)
+    expanded = re.sub(r"\bTGH\.?\b|\bTOUGH\.?\b", "TOUGHENED", expanded)
+    expanded = re.sub(r"\bIGU\b|\bINSULAT(?:ING|ED)\b", "DGU", expanded)
+    return expanded
+
+
 # ==========================================================
 # GLASS SPECIFICATION MATCH
 # ==========================================================
@@ -78,8 +86,8 @@ def check_glass_spec_match(
     if not excel_glass or not pdf_glass:
         return True
 
-    ex = str(excel_glass).upper().strip()
-    pdf = str(pdf_glass).upper().strip()
+    ex = _expand_glass_abbreviations(str(excel_glass).upper().strip())
+    pdf = _expand_glass_abbreviations(str(pdf_glass).upper().strip())
 
     if pdf in ["-", "", "NONE", "NOT SPECIFIED", "NAN"]:
         return True
