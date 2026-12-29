@@ -57,7 +57,14 @@ def check_glass_spec_match(
         "NAN"
     ]:
         return True
+        
+    # ======================================================
+    # GLASS ABBREVIATION NORMALIZATION
+    # ======================================================
 
+    ex = ex.replace("LAM.", "LAMINATED")
+    pdf = pdf.replace("LAM.", "LAMINATED")
+        
     # ======================================================
     # 1. THICKNESS CHECK
     #
