@@ -399,6 +399,7 @@ def parse_business_sheet(dataframe: pd.DataFrame, source_file: str, sheet_name: 
 def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
     """Loads exact cell data cleanly without openpyxl float degradation."""
     if hasattr(file_obj, "read"):
+        file_obj.seek(0)
         file_bytes = io.BytesIO(file_obj.read())
         file_obj.seek(0)
     else:
@@ -420,20 +421,113 @@ def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
 
     return workbook_dict
 
-def process_uploaded_files(uploaded_files: list) -> pd.DataFrame:
+# ============================================================
+# ADDED: GLAZINGS BOQ (rpt_gl_cs) FORMAT READER
+# ============================================================
+
+def _is_boq_glazings_sheet(df: pd.DataFrame, sheet_name: str) -> bool:
+    if sheet_name.strip().lower() == "rpt_gl_cs":
+        return True
+    scan_rows = min(len(df), 25)
+    for r in range(scan_rows):
+        row_text = " ".join(str(v).upper() for v in df.iloc[r].tolist() if not pd.isna(v))
+        if "GLAZINGS BOQ" in row_text or ("GLAZINGS TYPE" in row_text and "DESIGN REF" in row_text):
+            return True
+    return False
+
+def _parse_boq_glazings_sheet(df: pd.DataFrame, source_file: str, sheet_name: str) -> List[GlassRecord]:
+    records: List[GlassRecord] = []
+    header_row_idx: Optional[int] = None
+    col_map: Dict[str, Optional[int]] = {"glazing": None, "ref": None, "width": None, "height": None, "qty": None}
+
+    for r in range(min(len(df), 40)):
+        row_norm = [re.sub(r"[^A-Z0-9]", "", str(v).upper()) if not pd.isna(v) else "" for v in df.iloc[r].tolist()]
+        joined_norm = " ".join(row_norm)
+        if "DESIGNREF" in joined_norm and ("GLAZINGSTYPE" in joined_norm or "GLAZINGTYPE" in joined_norm or "WIDTH" in joined_norm):
+            header_row_idx = r
+            for idx, text in enumerate(row_norm):
+                if "GLAZING" in text and "TYPE" in text:
+                    col_map["glazing"] = idx
+                elif text == "DESIGNREF":
+                    col_map["ref"] = idx
+                elif "WIDTH" in text:
+                    col_map["width"] = idx
+                elif "HEIGHT" in text:
+                    col_map["height"] = idx
+                elif text == "QTY":
+                    col_map["qty"] = idx
+            break
+
+    if header_row_idx is None:
+        return records
+
+    current_glazing_type = ""
+    for r in range(header_row_idx + 1, len(df)):
+        row = df.iloc[r]
+        row_joined = " ".join(str(v).upper() for v in row.tolist() if not pd.isna(v))
+        if any(k in row_joined for k in ("SUB-TOTAL", "SUBTOTAL", "TOTAL AREA", "GRAND TOTAL")):
+            continue
+
+        if col_map["glazing"] is not None and col_map["glazing"] < len(row):
+            g_val = row.iloc[col_map["glazing"]]
+            if not pd.isna(g_val) and str(g_val).strip():
+                current_glazing_type = re.sub(r"\s+", " ", str(g_val)).strip()
+
+        if col_map["ref"] is None or col_map["ref"] >= len(row):
+            continue
+        ref_val = row.iloc[col_map["ref"]]
+        if pd.isna(ref_val) or not str(ref_val).strip():
+            continue
+
+        raw_ref = re.sub(r"\s+", " ", str(ref_val)).strip()
+        if raw_ref.upper() in ("DESIGN REF", "RECTANGULAR GLASS DETAILS"):
+            continue
+        if current_glazing_type and not is_valid_glass_text(current_glazing_type):
+            continue
+
+        width = safe_exact_integer(row.iloc[col_map["width"]]) if col_map["width"] is not None and col_map["width"] < len(row) else None
+        height = safe_exact_integer(row.iloc[col_map["height"]]) if col_map["height"] is not None and col_map["height"] < len(row) else None
+        qty = safe_exact_integer(row.iloc[col_map["qty"]]) if col_map["qty"] is not None and col_map["qty"] < len(row) else None
+        if width is None or height is None:
+            continue
+        if qty is None:
+            qty = 1
+
+        records.append(
+            GlassRecord(
+                WindowCode=raw_ref,
+                Width=int(width),
+                Height=int(height),
+                Qty=int(qty),
+                GlassType=re.sub(r"\s+", " ", current_glazing_type).strip() or "NOT SPECIFIED",
+                SourceFile=str(source_file),
+                SheetName=str(sheet_name),
+            )
+        )
+
+    return records
+
+def process_uploaded_files(uploaded_files: list, errors: Optional[List[str]] = None) -> pd.DataFrame:
     all_records: List[GlassRecord] = []
 
     for file in uploaded_files:
+        file_name = getattr(file, "name", "uploaded_file.xlsx")
         try:
-            file_name = getattr(file, "name", "uploaded_file.xlsx")
             workbook_dict = load_excel_with_calculated_values(file)
-            business_sheets = find_business_sheets(workbook_dict)
-            
-            for sheet_name, df in business_sheets:
-                records = parse_business_sheet(df, file_name, sheet_name)
-                all_records.extend(records)
+            boq_sheets = {name for name, df in workbook_dict.items() if _is_boq_glazings_sheet(df, name)}
+
+            for sheet_name, df in workbook_dict.items():
+                if sheet_name in boq_sheets:
+                    all_records.extend(_parse_boq_glazings_sheet(df, file_name, sheet_name))
+                else:
+                    business_sheets = find_business_sheets({sheet_name: df})
+                    for b_sheet, b_df in business_sheets:
+                        all_records.extend(parse_business_sheet(b_df, file_name, b_sheet))
         except Exception as e:
-            print(f"Error processing {getattr(file, 'name', 'file')}: {e}")
+            msg = f"{file_name}: {type(e).__name__}: {e}"
+            print(f"Error processing {msg}")
+            if errors is not None:
+                errors.append(msg)
 
     if not all_records:
         return pd.DataFrame(columns=["WindowCode", "Width", "Height", "Qty", "GlassType", "SourceFile", "SheetName"])
