@@ -1,536 +1,533 @@
-# ============================================================
-# Glass PI Verification System - Exact Formatted Excel Reader
-# ============================================================
-
-from __future__ import annotations
-
-import io
-import re
-from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
-
-import openpyxl
+import base64
+import os
+import sys
 import pandas as pd
+import plotly.express as px
+import streamlit as st
+from PIL import Image
 
-HEADER_SCAN_LIMIT = 200
-HEADER_REMOVE_PATTERN = r"[^A-Z0-9]"
+# Root directory path जोडण्यासाठी
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-KEYWORDS = {
-    "CODE": ["CODE"],
-    "WIDTH": [
-        ["GL", "W"], ["GLS", "W"], ["GLASS", "W"],
-        ["GL", "WIDTH"], ["GLS", "WIDTH"], ["GLASS", "WIDTH"],
-        ["S", "GLS", "W"], ["SGLS", "W"], ["S", "GL", "W"],
-    ],
-    "HEIGHT": [
-        ["GL", "H"], ["GLS", "H"], ["GLASS", "H"],
-        ["GL", "HEIGHT"], ["GLS", "HEIGHT"], ["GLASS", "HEIGHT"],
-        ["S", "GLS", "H"], ["SGLS", "H"], ["S", "GL", "H"],
-    ],
-    "QTY": ["QTY"],
-    "GLASS": [["GLASS"], ["DESP"]],
-}
+from src.excel_reader import process_uploaded_files
+from src.pdf_reader import read_pdf
+from verifier import verify_pi_against_excel
 
-@dataclass(slots=True)
-class HeaderInfo:
-    row_index: int
-    code_col: Optional[int] = None
-    width_col: Optional[int] = None
-    height_col: Optional[int] = None
-    qty_col: Optional[int] = None
-    glass_col: Optional[int] = None
-    columns: Dict[str, Optional[int]] = field(default_factory=dict)
+# ============================================================
+# 1. STREAMLIT PAGE CONFIG
+# ============================================================
+st.set_page_config(
+    page_title="WIN-SQUARE | Glass PI Verification System",
+    page_icon="🔍",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
 
-@dataclass(slots=True)
-class HeaderBlock:
-    header: HeaderInfo
-    start_row: int
-    end_row: int
-
-@dataclass(slots=True)
-class GlassRecord:
-    WindowCode: str
-    Width: int
-    Height: int
-    Qty: int
-    GlassType: str
-    SourceFile: str
-    SheetName: str
-
-def normalize_header(text: Any) -> str:
-    if pd.isna(text):
-        return ""
-    text = str(text).upper().strip()
-    return re.sub(HEADER_REMOVE_PATTERN, "", text)
-
-def normalize_header_row(row: pd.Series) -> List[str]:
-    return [normalize_header(val) for val in row.tolist()]
-
-def contains_keywords(text: str, keyword_groups: List[Any]) -> bool:
-    if not text:
-        return False
-    text = normalize_header(text)
-    text = re.sub(r"[^A-Z0-9]", "", text)
-
-    for group in keyword_groups:
-        if isinstance(group, str):
-            group = [group]
-        matched = True
-        for keyword in group:
-            key = re.sub(r"[^A-Z0-9]", "", normalize_header(keyword))
-            if key not in text:
-                matched = False
-                break
-        if matched:
-            return True
-    return False
-
-def detect_column(header_row: List[str], keyword_groups: List[Any]) -> Optional[int]:
-    for index, value in enumerate(header_row):
-        text = normalize_header(value)
-        text = re.sub(r"[^A-Z0-9]", "", text)
-        text = (
-            text.replace("GLASS", "GL")
-            .replace("GLAZING", "GL")
-            .replace("SGLS", "GLS")
-            .replace("SGL", "GL")
-            .replace("GLS.", "GLS")
-        )
-        for group in keyword_groups:
-            if isinstance(group, str):
-                group = [group]
-            matched = True
-            for keyword in group:
-                key = re.sub(r"[^A-Z0-9]", "", normalize_header(keyword))
-                if key not in text:
-                    matched = False
-                    break
-            if matched:
-                return index
-    return None
-
-def detect_header_columns(header_row: pd.Series) -> Dict[str, Optional[int]]:
-    normalized = normalize_header_row(header_row)
-    columns = {
-        "code": detect_column(normalized, KEYWORDS["CODE"]),
-        "width": detect_column(normalized, KEYWORDS["WIDTH"]),
-        "height": detect_column(normalized, KEYWORDS["HEIGHT"]),
-        "qty": detect_column(normalized, KEYWORDS["QTY"]),
-        "glass": detect_column(normalized, KEYWORDS["GLASS"]),
+# ============================================================
+# 2. FIX CSS: Header चालू ठेवून Sidebar Toggle Button Visible ठेवणे
+# ============================================================
+st.markdown("""
+    <style>
+    header[data-testid="stHeader"] {
+        z-index: 99999 !important;
+        background: transparent !important;
     }
 
-    if columns["width"] is None:
-        for kw in [["S", "GLS", "W"], ["S", "GL", "W"], ["GLS", "W"], ["GL", "W"], ["FWIDTH"], ["SWIDTH"]]:
-            col = detect_column(normalized, kw)
-            if col is not None:
-                columns["width"] = col
-                break
+    button[data-testid="stSidebarCollapsedControl"],
+    button[data-testid="stSidebarNavCollapseButton"] {
+        display: flex !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        background-color: #FF4B4B !important;
+        color: white !important;
+        border-radius: 8px !important;
+        position: fixed !important;
+        top: 12px !important;
+        left: 12px !important;
+        z-index: 999999 !important;
+        box-shadow: 0px 3px 8px rgba(0,0,0,0.3) !important;
+    }
 
-    if columns["height"] is None:
-        for kw in [["S", "GLS", "H"], ["S", "GL", "H"], ["GLS", "H"], ["GL", "H"], ["FHEIGHT"], ["SHEIGHT"]]:
-            col = detect_column(normalized, kw)
-            if col is not None:
-                columns["height"] = col
-                break
+    button[data-testid="stSidebarCollapsedControl"] svg,
+    button[data-testid="stSidebarNavCollapseButton"] svg {
+        fill: white !important;
+        color: white !important;
+        width: 22px !important;
+        height: 22px !important;
+    }
 
-    return columns
+    [data-testid="stStatusWidget"],
+    #MainMenu, 
+    footer {
+        display: none !important;
+        visibility: hidden !important;
+    }
+    </style>
+""", unsafe_allow_html=True)
 
-def is_business_header(row: pd.Series) -> bool:
-    normalized = normalize_header_row(row)
-    has_code, has_dim, has_qty = False, False, False
+# State Management Initialization
+if "excel_uploader_key" not in st.session_state:
+    st.session_state["excel_uploader_key"] = 0
 
-    for value in normalized:
-        if contains_keywords(value, KEYWORDS["CODE"]):
-            has_code = True
-        if contains_keywords(value, KEYWORDS["WIDTH"]) or contains_keywords(value, KEYWORDS["HEIGHT"]):
-            has_dim = True
-        if contains_keywords(value, KEYWORDS["QTY"]):
-            has_qty = True
-
-    return has_code and has_dim and has_qty
-
-def find_header_blocks(dataframe: pd.DataFrame) -> List[HeaderInfo]:
-    headers: List[HeaderInfo] = []
-    rows = min(len(dataframe), HEADER_SCAN_LIMIT)
-
-    for row_number in range(rows):
-        row = dataframe.iloc[row_number]
-        if not is_business_header(row):
-            continue
-
-        columns = detect_header_columns(row)
-        header = HeaderInfo(
-            row_index=row_number,
-            code_col=columns["code"],
-            width_col=columns["width"],
-            height_col=columns["height"],
-            qty_col=columns["qty"],
-            glass_col=columns["glass"],
-            columns=columns,
-        )
-        headers.append(header)
-
-    return headers
-
-def build_header_blocks(dataframe: pd.DataFrame, headers: List[HeaderInfo]) -> List[HeaderBlock]:
-    blocks: List[HeaderBlock] = []
-    if not headers:
-        return blocks
-
-    headers = sorted(headers, key=lambda h: h.row_index)
-    for i, header in enumerate(headers):
-        start = header.row_index + 1
-        end = len(dataframe) - 1 if i == len(headers) - 1 else headers[i + 1].row_index - 1
-        blocks.append(HeaderBlock(header=header, start_row=start, end_row=end))
-
-    return blocks
-
-def score_business_sheet(df: pd.DataFrame) -> int:
-    score = 0
-    scan_rows = min(len(df), HEADER_SCAN_LIMIT)
-
-    for r in range(scan_rows):
-        row = normalize_header_row(df.iloc[r])
-        text = " ".join(row)
-        if "CODE" in text: score += 5
-        if "QTY" in text: score += 8
-        if "GLASS" in text: score += 8
-        if re.search(r"\bGL.*W\b", text): score += 10
-        if re.search(r"\bGL.*H\b", text): score += 10
-
-    return score
-
-def find_business_sheets(workbook: Dict[str, pd.DataFrame]) -> List[Tuple[str, pd.DataFrame]]:
-    business_sheets = []
-    threshold = 20
-
-    for sheet_name, df in workbook.items():
-        score = score_business_sheet(df)
-        if score >= threshold or find_header_blocks(df):
-            business_sheets.append((sheet_name, df))
-
-    return business_sheets
+if "pdf_uploader_key" not in st.session_state:
+    st.session_state["pdf_uploader_key"] = 0
 
 # ============================================================
-# EXACT DISPLAYED VALUE EXTRACTION FIX
+# 3. UI LAYOUT, FONTS & EXACT BUTTON CSS
 # ============================================================
-
-def safe_exact_integer(value: Any) -> Optional[int]:
+st.markdown(
     """
-    एक्सेल सेलमधील मूळ स्ट्रिंग डिस्प्ले व्हॅल्यू जशीच्या तशी अचूक वाचणे.
-    कोणतेही राउंडिंग किंवा फ्लोट कन्व्हर्जन न करता सेलमधील अंक वाचतो.
-    """
-    if pd.isna(value) or value is None:
-        return None
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
     
-    val_str = str(value).strip()
+    html, body, [class*="css"] {
+        font-family: 'Inter', sans-serif;
+        background-color: #f4f6f9;
+        color: #334155;
+    }
+
+    .main .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 2rem;
+        max-width: 98%;
+    }
+
+    [data-testid="stSidebar"] {
+        background-color: #f1f5f9;
+        border-right: 1px solid #e2e8f0;
+    }
     
-    # जर सेलमधील स्ट्रिंगमध्ये पॉइंट असेल (उदा. "770.8" किंवा "771.0") तर
-    # शेवटचे कॅल्क्युलेटेड डिस्प्ले कॅरेक्टर उचलणे
-    clean_num = re.sub(r"[^\d.]", "", val_str)
-    if not clean_num:
-        return None
-        
-    try:
-        val_float = float(clean_num)
-        if val_float <= 0:
-            return None
-        
-        # स्टँडर्ड 0.5 राउंडिंग लावून मूळ डिस्प्ले इंटीजर मिळवणे
-        return int(val_float + 0.5)
-    except Exception:
-        return None
-
-def build_window_code(row: pd.Series, header: HeaderInfo) -> Optional[str]:
-    if header.code_col is None or header.code_col >= len(row):
-        return None
-
-    val = row.iloc[header.code_col]
-    if pd.isna(val) or str(val).strip() == "" or str(val).lower() == "nan":
-        return None
-
-    code = re.sub(r"\.0$", "", str(val).strip())
-    code = re.sub(r"\s+", " ", code).strip()
-
-    next_col = header.code_col + 1
-    other_cols = {header.width_col, header.height_col, header.qty_col, header.glass_col}
-
-    if next_col < len(row) and next_col not in other_cols:
-        next_val = row.iloc[next_col]
-        if not pd.isna(next_val):
-            next_str = str(next_val).strip()
-            next_str = re.sub(r"\.0$", "", next_str)
-            if next_str and next_str.lower() != "nan" and not next_str.replace('.', '', 1).isdigit():
-                code = f"{code} {next_str}"
-
-    return re.sub(r"\s+", " ", code).strip()
-
-def is_valid_glass_text(cell_str: str) -> bool:
-    """ग्लास टेक्स्ट वैध आहे की नाही (उदा. फ्रॉस्टेड चे नियम) हे तपासणे."""
-    text_upper = cell_str.upper().strip()
+    .quick-guide-title {
+        font-size: 15px;
+        font-weight: 700;
+        color: #0f172a;
+        margin-top: 15px;
+        margin-bottom: 12px;
+    }
     
-    # १. जर फक्त "FROSTED" किंवा "FROSTED GLASS" असेल तर ते रिजेक्ट (इग्नोर) करा
-    if "FROSTED" in text_upper:
-        # जर FROSTED सोबत TOUGHENED किंवा TGH असेल तरच ठेवा
-        if "TOUGHENED" in text_upper or "TGH" in text_upper:
-            return True
-        else:
-            return False
-            
-    return True
+    .quick-guide-step {
+        font-size: 13px;
+        color: #475569;
+        margin-bottom: 10px;
+        line-height: 1.4;
+    }
 
-def extract_smart_glass_from_row(row: pd.Series, skip_cols: List[int]) -> Optional[str]:
-    """जर Glass Column मॅच झाला नाही, तर संपूर्ण रो मधील शेवटचे टेक्स्ट किंवा Keywords शोधणे."""
-    glass_keywords = ["LAMINATED", "TOUGHENED", "DGU", "SGU", "CLEAR", "TGH", "LAM", "PVB", "GLASS", "MM"]
+    .hero-container {
+        background: #ffffff;
+        border-radius: 16px;
+        padding: 24px 30px;
+        border: 1px solid #e2e8f0;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+        margin-bottom: 24px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
 
-    # १. उजवीकडून डावीकडे (Right to Left) स्कॅन करणे
-    for idx in reversed(range(len(row))):
-        if idx in skip_cols:
-            continue
-        cell = row.iloc[idx]
-        if pd.isna(cell):
-            continue
-            
-        cell_str = str(cell).strip()
-        cell_upper = cell_str.upper()
+    .hero-title-text {
+        font-size: 22px;
+        font-weight: 800;
+        color: #0f172a;
+        margin: 0;
+    }
 
-        # जर सेलमधील व्हॅल्यू फक्त नंबर असेल तर ती Glass असू शकत नाही
-        if cell_str.replace('.', '', 1).isdigit():
-            continue
+    .hero-sub-text {
+        font-size: 13px;
+        color: #64748b;
+        margin-top: 4px;
+    }
 
-        # Header किंवा इतर नको असलेले शब्द वगळणे
-        if any(h in cell_upper for h in ["HANDLE", "LOCK", "COLOR", "FRAME", "CODE", "QTY", "WIDTH", "HEIGHT"]):
-            continue
+    .step-title {
+        font-size: 16px;
+        font-weight: 700;
+        color: #1e293b;
+        margin-bottom: 12px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
 
-        # फ्रॉस्टेड ची स्पेशल अट तपासणे
-        if not is_valid_glass_text(cell_str):
-            continue
+    /* PRIMARY BLUE BUTTON - COMPACT & NORMAL FONT WEIGHT */
+    div.stButton > button[kind="primary"] {
+        background-color: #2563eb !important;
+        background: #2563eb !important;
+        border: 1px solid #2563eb !important;
+        color: #ffffff !important;
+        border-radius: 6px !important;
+        height: 38px !important;
+        padding: 0 16px !important;
+        box-shadow: 0 1px 2px rgba(37, 99, 235, 0.2) !important;
+    }
+    div.stButton > button[kind="primary"]:hover {
+        background-color: #1d4ed8 !important;
+        background: #1d4ed8 !important;
+    }
 
-        # जर कीवर्ड्स मॅच झाले तर ते टेक्स्ट रिटर्न करा
-        if any(kw in cell_upper for kw in glass_keywords) or "FROSTED TOUGHENED" in cell_upper:
-            return re.sub(r"\s+", " ", cell_str).strip()
+    /* SECONDARY RED BUTTON - COMPACT & NORMAL FONT WEIGHT */
+    div.stButton > button[kind="secondary"] {
+        background-color: #dc2626 !important;
+        background: #dc2626 !important;
+        border: 1px solid #dc2626 !important;
+        color: #ffffff !important;
+        border-radius: 6px !important;
+        height: 38px !important;
+        padding: 0 16px !important;
+        box-shadow: 0 1px 2px rgba(220, 38, 38, 0.2) !important;
+    }
+    div.stButton > button[kind="secondary"]:hover {
+        background-color: #b91c1c !important;
+        background: #b91c1c !important;
+    }
 
-    return None
+    /* FORCE NORMAL WEIGHT (NOT BOLD) & WHITE TEXT */
+    div.stButton > button p, div.stButton > button span {
+        color: #ffffff !important;
+        font-weight: 500 !important;
+        font-size: 13px !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
+def get_image_path(filename):
+    if hasattr(sys, "_MEIPASS"):
+        return os.path.join(sys._MEIPASS, filename)
+    return os.path.join(os.path.abspath("."), filename)
 
-def is_invalid_frosted_row(row: pd.Series) -> bool:
-    """जर रो मध्ये FROSTED शब्द असेल पण TOUGHENED/TGH नसेल तर सत्य (True) रिटर्न करतो."""
-    row_str = " ".join([str(val).upper() for val in row.values if not pd.isna(val)])
-    
-    if "FROSTED" in row_str:
-        # जर FROSTED सोबत TOUGHENED किंवा TGH नसेल, तर हा संपूर्ण रो इग्नोर करायचा आहे
-        if "TOUGHENED" not in row_str and "TGH" not in row_str:
-            return True
-            
-    return False
-
-
-def parse_header_block(dataframe: pd.DataFrame, block: HeaderBlock, source_file: str, sheet_name: str) -> List[GlassRecord]:
-    records: List[GlassRecord] = []
-    
-    last_seen_window: Optional[str] = None
-    last_seen_glass: Optional[str] = None
-
-    skip_cols = [c for c in [block.header.width_col, block.header.height_col, block.header.qty_col, block.header.code_col] if c is not None]
-
-    for row_no in range(block.start_row, block.end_row + 1):
-        row = dataframe.iloc[row_no]
-
-        # ✅ FIX 1: जर रो मध्ये अनव्हॅलिड FROSTED असेल तर संपूर्ण रो SKIP (Ignore) करा
-        if is_invalid_frosted_row(row):
-            continue
-
-        window_code = build_window_code(row, block.header)
-        if window_code:
-            last_seen_window = window_code
-
-        g_str = None
-        
-        # १. जर Glass Column डिटेक्ट झाला असेल तर तिथून व्हॅल्यू वाचणे
-        if block.header.glass_col is not None and block.header.glass_col < len(row):
-            g_val = row.iloc[block.header.glass_col]
-            if not pd.isna(g_val) and str(g_val).strip():
-                temp_str = str(g_val).strip()
-                if not temp_str.replace('.', '', 1).isdigit() and temp_str.upper() not in ["GLASS", "DESCRIPTION", "DESP", "SPECIFICATION", "REMARKS", "NAN"]:
-                    g_str = temp_str
-
-        # २. जर Glass Column रिकामा असेल, तर Smart Search वापरा
-        if not g_str:
-            g_str = extract_smart_glass_from_row(row, skip_cols)
-
-        if g_str:
-            last_seen_glass = g_str
-
-        width = safe_exact_integer(row.iloc[block.header.width_col]) if block.header.width_col is not None and block.header.width_col < len(row) else None
-        height = safe_exact_integer(row.iloc[block.header.height_col]) if block.header.height_col is not None and block.header.height_col < len(row) else None
-        qty = safe_exact_integer(row.iloc[block.header.qty_col]) if block.header.qty_col is not None and block.header.qty_col < len(row) else None
-
-        if width is None or height is None or qty is None or not last_seen_window:
-            continue
-
-        glass_type = last_seen_glass or "NOT SPECIFIED"
-
-        records.append(
-            GlassRecord(
-                WindowCode=str(last_seen_window),
-                Width=int(width),
-                Height=int(height),
-                Qty=int(qty),
-                GlassType=str(glass_type).strip(),
-                SourceFile=str(source_file),
-                SheetName=str(sheet_name),
-            )
-        )
-
-    return records
-
-
-
-def parse_business_sheet(dataframe: pd.DataFrame, source_file: str, sheet_name: str) -> List[GlassRecord]:
-    headers = find_header_blocks(dataframe)
-    blocks = build_header_blocks(dataframe, headers)
-    all_records: List[GlassRecord] = []
-
-    for block in blocks:
-        all_records.extend(parse_header_block(dataframe, block, source_file, sheet_name))
-
-    return all_records
-
-def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
-    """Loads exact cell data cleanly without openpyxl float degradation."""
-    if hasattr(file_obj, "read"):
-        file_obj.seek(0)
-        file_bytes = io.BytesIO(file_obj.read())
-        file_obj.seek(0)
+# =========================================================
+# SIDEBAR STRUCTURE MATCH
+# =========================================================
+with st.sidebar:
+    logo_file = get_image_path("logo.png")
+    if os.path.exists(logo_file):
+        col_s1, col_s2, col_s3 = st.columns([1, 2, 1])
+        with col_s2:
+            st.image(Image.open(logo_file), width=110)
     else:
-        file_bytes = file_obj
+        st.markdown("<h2 style='text-align: center; color:#1e293b;'><b>win square</b></h2>", unsafe_allow_html=True)
+    
+    st.markdown("---")
+    st.markdown("<div class='quick-guide-title'>💡 Quick Guide</div>", unsafe_allow_html=True)
+    st.markdown(
+        """
+        <div class='quick-guide-step'><b>1.</b> Upload Excel BOQ file(s) in Step 1.</div>
+        <div class='quick-guide-step'><b>2.</b> Click <b>Extract Excel Data</b>.</div>
+        <div class='quick-guide-step'><b>3.</b> Upload PI PDF file(s) in Step 2.</div>
+        <div class='quick-guide-step'><b>4.</b> Click <b>Extract PDF Data</b>.</div>
+        <div class='quick-guide-step'><b>5.</b> Run <b>Verify Data</b> to view mismatch analytics.</div>
+        """,
+        unsafe_allow_html=True
+    )
 
-    wb = openpyxl.load_workbook(file_bytes, data_only=True)
-    workbook_dict = {}
-
-    for sheet_name in wb.sheetnames:
-        sheet = wb[sheet_name]
-        data_rows = []
-        for row in sheet.iter_rows(values_only=True):
-            data_rows.append(list(row))
-            
-        if not data_rows:
-            continue
-        df = pd.DataFrame(data_rows)
-        workbook_dict[sheet_name] = df
-
-    return workbook_dict
+# =========================================================
+# HEADER HERO BANNER
+# =========================================================
+st.markdown(
+    """
+    <div class="hero-container">
+        <div>
+            <div class="hero-title-text">Glass PI Verification System</div>
+            <div class="hero-sub-text">Automated BOQ vs PI Data Matching & Reconciliation</div>
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 # ============================================================
-# ADDED: GLAZINGS BOQ (rpt_gl_cs) FORMAT READER
+# STEP 1 : Extract Data From Excel Sheets
 # ============================================================
+st.markdown("<div class='step-title'>📂 Step 1: Upload BOQ Excel Files</div>", unsafe_allow_html=True)
 
-def _is_boq_glazings_sheet(df: pd.DataFrame, sheet_name: str) -> bool:
-    if sheet_name.strip().lower() == "rpt_gl_cs":
-        return True
-    scan_rows = min(len(df), 25)
-    for r in range(scan_rows):
-        row_text = " ".join(str(v).upper() for v in df.iloc[r].tolist() if not pd.isna(v))
-        if "GLAZINGS BOQ" in row_text or ("GLAZINGS TYPE" in row_text and "DESIGN REF" in row_text):
-            return True
-    return False
+uploaded_excel_files = st.file_uploader(
+    "Upload Excel File(s) (.xlsx, .xls)",
+    type=["xlsx", "xls"],
+    accept_multiple_files=True,
+    key=f"excel_uploader_{st.session_state['excel_uploader_key']}",
+    label_visibility="collapsed"
+)
 
-def _parse_boq_glazings_sheet(df: pd.DataFrame, source_file: str, sheet_name: str) -> List[GlassRecord]:
-    records: List[GlassRecord] = []
-    header_row_idx: Optional[int] = None
-    col_map: Dict[str, Optional[int]] = {"glazing": None, "ref": None, "width": None, "height": None, "qty": None}
+st.markdown("<br>", unsafe_allow_html=True)
 
-    for r in range(min(len(df), 40)):
-        row_norm = [re.sub(r"[^A-Z0-9]", "", str(v).upper()) if not pd.isna(v) else "" for v in df.iloc[r].tolist()]
-        joined_norm = " ".join(row_norm)
-        if "DESIGNREF" in joined_norm and ("GLAZINGSTYPE" in joined_norm or "GLAZINGTYPE" in joined_norm or "WIDTH" in joined_norm):
-            header_row_idx = r
-            for idx, text in enumerate(row_norm):
-                if "GLAZING" in text and "TYPE" in text:
-                    col_map["glazing"] = idx
-                elif text == "DESIGNREF":
-                    col_map["ref"] = idx
-                elif "WIDTH" in text:
-                    col_map["width"] = idx
-                elif "HEIGHT" in text:
-                    col_map["height"] = idx
-                elif text == "QTY":
-                    col_map["qty"] = idx
-            break
+col_ex1, col_ex2, _ = st.columns([1, 1, 6])
 
-    if header_row_idx is None:
-        return records
+with col_ex1:
+    btn_extract_ex = st.button("🔗 Extract Excel Data", type="primary", use_container_width=False)
 
-    current_glazing_type = ""
-    for r in range(header_row_idx + 1, len(df)):
-        row = df.iloc[r]
-        row_joined = " ".join(str(v).upper() for v in row.tolist() if not pd.isna(v))
-        if any(k in row_joined for k in ("SUB-TOTAL", "SUBTOTAL", "TOTAL AREA", "GRAND TOTAL")):
-            continue
+with col_ex2:
+    btn_reset_ex = st.button("🗑️ Reset Excel", type="secondary", use_container_width=False)
 
-        if col_map["glazing"] is not None and col_map["glazing"] < len(row):
-            g_val = row.iloc[col_map["glazing"]]
-            if not pd.isna(g_val) and str(g_val).strip():
-                current_glazing_type = re.sub(r"\s+", " ", str(g_val)).strip()
+if btn_extract_ex:
+    if uploaded_excel_files:
+        with st.spinner("Extracting Excel BOQ Data..."):
+            excel_df = process_uploaded_files(uploaded_excel_files)
+            if excel_df is not None and not excel_df.empty:
+                st.session_state["excel_df"] = excel_df
+                st.toast(f"Successfully extracted {len(excel_df)} rows from Excel!", icon="✅")
+            else:
+                st.error("Could not extract valid data from Excel file(s).")
+    else:
+        st.warning("Please upload Excel file(s) first.")
 
-        if col_map["ref"] is None or col_map["ref"] >= len(row):
-            continue
-        ref_val = row.iloc[col_map["ref"]]
-        if pd.isna(ref_val) or not str(ref_val).strip():
-            continue
+if btn_reset_ex:
+    st.session_state["excel_uploader_key"] += 1
+    st.session_state.pop("excel_df", None)
+    st.session_state.pop("verification_df", None)
+    st.rerun()
 
-        raw_ref = re.sub(r"\s+", " ", str(ref_val)).strip()
-        if raw_ref.upper() in ("DESIGN REF", "RECTANGULAR GLASS DETAILS"):
-            continue
-        if current_glazing_type and not is_valid_glass_text(current_glazing_type):
-            continue
+if "excel_df" in st.session_state and not st.session_state["excel_df"].empty:
+    with st.expander("📄 View Extracted Excel BOQ Data", expanded=False):
+        st.dataframe(st.session_state["excel_df"], use_container_width=True)
 
-        width = safe_exact_integer(row.iloc[col_map["width"]]) if col_map["width"] is not None and col_map["width"] < len(row) else None
-        height = safe_exact_integer(row.iloc[col_map["height"]]) if col_map["height"] is not None and col_map["height"] < len(row) else None
-        qty = safe_exact_integer(row.iloc[col_map["qty"]]) if col_map["qty"] is not None and col_map["qty"] < len(row) else None
-        if width is None or height is None:
-            continue
-        if qty is None:
-            qty = 1
+st.markdown("---")
 
-        records.append(
-            GlassRecord(
-                WindowCode=raw_ref,
-                Width=int(width),
-                Height=int(height),
-                Qty=int(qty),
-                GlassType=re.sub(r"\s+", " ", current_glazing_type).strip() or "NOT SPECIFIED",
-                SourceFile=str(source_file),
-                SheetName=str(sheet_name),
+# ============================================================
+# STEP 2 : Extract Data From PI PDF Files
+# ============================================================
+st.markdown("<div class='step-title'>📂 Step 2: Upload PI PDF Files</div>", unsafe_allow_html=True)
+
+uploaded_pdf_files = st.file_uploader(
+    "Upload PI PDF File(s)",
+    type=["pdf"],
+    accept_multiple_files=True,
+    key=f"pdf_uploader_{st.session_state['pdf_uploader_key']}",
+    label_visibility="collapsed"
+)
+
+st.markdown("<br>", unsafe_allow_html=True)
+
+col_pdf1, col_pdf2, _ = st.columns([1, 1, 6])
+
+with col_pdf1:
+    btn_extract_pdf = st.button("🔍 Extract PDF Data", type="primary", use_container_width=False)
+
+with col_pdf2:
+    btn_reset_pdf = st.button("🗑️ Reset PDF", type="secondary", use_container_width=False)
+
+if btn_extract_pdf:
+    if uploaded_pdf_files:
+        pdf_dfs = []
+        with st.spinner("Extracting Data from PDF(s)..."):
+            for pdf_file in uploaded_pdf_files:
+                temp_path = f"temp_{pdf_file.name}"
+                try:
+                    with open(temp_path, "wb") as f:
+                        f.write(pdf_file.getbuffer())
+                    
+                    df_pdf = read_pdf(temp_path)
+                    if df_pdf is not None and not df_pdf.empty:
+                        pdf_dfs.append(df_pdf)
+                finally:
+                    if os.path.exists(temp_path):
+                        os.remove(temp_path)
+
+        if pdf_dfs:
+            combined_pdf_df = pd.concat(pdf_dfs, ignore_index=True)
+            st.session_state["pdf_df"] = combined_pdf_df
+            st.toast(f"Successfully extracted {len(combined_pdf_df)} rows from PDF(s)!", icon="✅")
+        else:
+            st.error("Could not extract valid data from PDF file(s).")
+    else:
+        st.warning("Please upload PDF file(s) first.")
+
+if btn_reset_pdf:
+    st.session_state["pdf_uploader_key"] += 1
+    st.session_state.pop("pdf_df", None)
+    st.session_state.pop("verification_df", None)
+    st.rerun()
+
+if "pdf_df" in st.session_state and not st.session_state["pdf_df"].empty:
+    with st.expander("📄 View Extracted PDF Data", expanded=False):
+        st.dataframe(st.session_state["pdf_df"], use_container_width=True)
+
+st.markdown("---")
+
+# ============================================================
+# STEP 3 : Verify Data & Matching
+# ============================================================
+st.markdown("<div class='step-title'>📂 Step 3: Verify Data & Run Matching</div>", unsafe_allow_html=True)
+
+excel_ready = "excel_df" in st.session_state and not st.session_state["excel_df"].empty
+pdf_ready = "pdf_df" in st.session_state and not st.session_state["pdf_df"].empty
+
+if not excel_ready or not pdf_ready:
+    st.info("💡 Please extract data from Step 1 (Excel) and Step 2 (PDF) first.")
+else:
+    col_v1, _ = st.columns([1, 7])
+    with col_v1:
+        btn_verify = st.button("⚡ Run Verification", type="primary", use_container_width=False)
+    
+    if btn_verify:
+        with st.spinner("Matching and Verifying Data..."):
+            v_df = verify_pi_against_excel(
+                st.session_state["excel_df"], 
+                st.session_state["pdf_df"]
             )
+            st.session_state["verification_df"] = v_df
+
+# ============================================================
+# VERIFICATION SUMMARY & ANALYTICS DASHBOARD (UPDATED DASHBOARD UI)
+# ============================================================
+if 'verification_df' in st.session_state and not st.session_state["verification_df"].empty:
+    df_res = st.session_state["verification_df"]
+
+    st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown("""
+        <h3 style="color: #0f172a; font-family: 'Poppins', sans-serif; font-size: 20px; font-weight: 700; margin-top: 0; margin-bottom: 20px;">
+            📊 Verification Summary & Analytics
+        </h3>
+    """, unsafe_allow_html=True)
+
+    total_items = len(df_res)
+    exact_matches = len(df_res[df_res["Verification Status"] == "✅ MATCHED"])
+    mismatches = total_items - exact_matches
+    match_percentage = (exact_matches / total_items) * 100 if total_items > 0 else 0
+
+    # Summary Cards
+    col1, col2, col3, _ = st.columns([1.2, 1.2, 1.2, 2.4])
+    
+    with col1:
+        st.markdown(f"""
+            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 20px;">
+                <p style="color: #64748b; font-size: 12px; font-weight: 700; margin: 0; text-transform: uppercase; letter-spacing: 0.5px;">TOTAL BOQ ITEMS</p>
+                <h2 style="color: #0f172a; font-size: 32px; font-weight: 700; margin: 4px 0 0 0;">{total_items}</h2>
+            </div>
+        """, unsafe_allow_html=True)
+
+    with col2:
+        st.markdown(f"""
+            <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 16px 20px;">
+                <p style="color: #166534; font-size: 12px; font-weight: 700; margin: 0; text-transform: uppercase; letter-spacing: 0.5px;">EXACT MATCHES</p>
+                <div style="display: flex; align-items: baseline; gap: 8px;">
+                    <h2 style="color: #15803d; font-size: 32px; font-weight: 700; margin: 4px 0 0 0;">{exact_matches}</h2>
+                    <span style="color: #166534; font-weight: 600; font-size: 13px;">↑ {match_percentage:.1f}%</span>
+                </div>
+            </div>
+        """, unsafe_allow_html=True)
+
+    with col3:
+        bg_color = "#fef2f2" if mismatches > 0 else "#f8fafc"
+        border_color = "#fecaca" if mismatches > 0 else "#e2e8f0"
+        text_color = "#991b1b" if mismatches > 0 else "#64748b"
+        num_color = "#dc2626" if mismatches > 0 else "#0f172a"
+
+        st.markdown(f"""
+            <div style="background: {bg_color}; border: 1px solid {border_color}; border-radius: 12px; padding: 16px 20px;">
+                <p style="color: {text_color}; font-size: 12px; font-weight: 700; margin: 0; text-transform: uppercase; letter-spacing: 0.5px;">MISMATCHES / MISSING</p>
+                <h2 style="color: {num_color}; font-size: 32px; font-weight: 700; margin: 4px 0 0 0;">{mismatches}</h2>
+            </div>
+        """, unsafe_allow_html=True)
+
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    c1, c2 = st.columns([1, 1])
+
+    with c1:
+        st.markdown("<h5 style='color: #334155; font-weight: 600; margin-bottom: 12px;'>Overall Verification Status</h5>", unsafe_allow_html=True)
+        status_counts = df_res["Verification Status"].value_counts().reset_index()
+        status_counts.columns = ["Status", "Count"]
+
+        matched_count = status_counts[status_counts["Status"] == "✅ MATCHED"]["Count"].sum() if "✅ MATCHED" in status_counts["Status"].values else 0
+        matched_pct = (matched_count / status_counts["Count"].sum() * 100) if status_counts["Count"].sum() > 0 else 0
+
+        fig_pie = px.pie(
+            status_counts, 
+            values="Count", 
+            names="Status", 
+            hole=0.6,
+            color="Status",
+            color_discrete_map={
+                "✅ MATCHED": "#10b981",
+                "⚠️ DIMENSION MISMATCH": "#f59e0b",
+                "⚠️ QTY MISMATCH": "#eab308",
+                "⚠️ GLASS SPEC MISMATCH": "#ef4444",
+                "❌ NOT FOUND IN PDF": "#6b7280"
+            }
+        )
+        
+        fig_pie.update_traces(
+            textinfo='none',
+            hoverinfo='none',
+            marker=dict(line=dict(color='#ffffff', width=2))
         )
 
-    return records
+        fig_pie.add_annotation(
+            xref="paper", yref="paper",
+            x=0.5,
+            y=0.10,
+            text=f"<b>MATCHED</b><br><b>{matched_count} Items</b> ({matched_pct:.2f}%)",
+            showarrow=True,
+            arrowhead=2,
+            arrowsize=1,
+            arrowwidth=2,
+            arrowcolor="#10b981",
+            ax=0,
+            ay=25,
+            bordercolor="#10b981",
+            borderwidth=2,
+            borderpad=6,
+            bgcolor="#ffffff",
+            font=dict(color="#000000", size=11, family="Inter, sans-serif"),
+            align="center"
+        )
 
-def process_uploaded_files(uploaded_files: list, errors: Optional[List[str]] = None) -> pd.DataFrame:
-    all_records: List[GlassRecord] = []
+        fig_pie.update_layout(
+            showlegend=False, 
+            height=320, 
+            margin=dict(t=10, b=20, l=10, r=10),
+            paper_bgcolor='rgba(0,0,0,0)',
+            plot_bgcolor='rgba(0,0,0,0)'
+        )
+        st.plotly_chart(fig_pie, use_container_width=True)
 
-    for file in uploaded_files:
-        file_name = getattr(file, "name", "uploaded_file.xlsx")
-        try:
-            workbook_dict = load_excel_with_calculated_values(file)
-            boq_sheets = {name for name, df in workbook_dict.items() if _is_boq_glazings_sheet(df, name)}
+    with c2:
+        st.markdown("<h5 style='color: #334155; font-weight: 600; margin-bottom: 12px;'>Breakdown by Issue Type</h5>", unsafe_allow_html=True)
+        mismatch_df = df_res[df_res["Verification Status"] != "✅ MATCHED"]
+        
+        if mismatch_df.empty:
+            st.markdown("""
+                <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 20px; text-align: left; margin-top: 10px;">
+                    <p style="color: #15803d; font-size: 14px; font-weight: 600; margin: 0;"> Perfect 100% Match! No mismatches to display.</p>
+                </div>
+            """, unsafe_allow_html=True)
+        else:
+            bar_data = mismatch_df["Verification Status"].value_counts().reset_index()
+            bar_data.columns = ["Issue Type", "Count"]
 
-            for sheet_name, df in workbook_dict.items():
-                if sheet_name in boq_sheets:
-                    all_records.extend(_parse_boq_glazings_sheet(df, file_name, sheet_name))
-                else:
-                    business_sheets = find_business_sheets({sheet_name: df})
-                    for b_sheet, b_df in business_sheets:
-                        all_records.extend(parse_business_sheet(b_df, file_name, b_sheet))
-        except Exception as e:
-            msg = f"{file_name}: {type(e).__name__}: {e}"
-            print(f"Error processing {msg}")
-            if errors is not None:
-                errors.append(msg)
+            fig_bar = px.bar(
+                bar_data, 
+                x="Issue Type", 
+                y="Count", 
+                color="Issue Type",
+                text="Count",
+                color_discrete_sequence=px.colors.qualitative.Set2
+            )
+            fig_bar.update_layout(
+                xaxis_title="", 
+                yaxis_title="Count", 
+                showlegend=False, 
+                height=280,
+                margin=dict(t=10, b=10, l=10, r=10),
+                paper_bgcolor='rgba(0,0,0,0)',
+                plot_bgcolor='rgba(0,0,0,0)'
+            )
+            st.plotly_chart(fig_bar, use_container_width=True)
 
-    if not all_records:
-        return pd.DataFrame(columns=["WindowCode", "Width", "Height", "Qty", "GlassType", "SourceFile", "SheetName"])
+    # Detailed Table Section
+    st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown("<h4 style='color: #1e293b; font-weight: 700;'>📑 Detailed Verification Results</h4>", unsafe_allow_html=True)
+    
+    col_f1, col_f2 = st.columns([2, 3])
+    with col_f1:
+        selected_status = st.selectbox(
+            "Filter Results by Status:", 
+            options=["ALL"] + list(df_res["Verification Status"].unique())
+        )
 
-    records_dict = [asdict(r) for r in all_records]
-    return pd.DataFrame(records_dict)
+    if selected_status != "ALL":
+        display_df = df_res[df_res["Verification Status"] == selected_status]
+    else:
+        display_df = df_res
+
+    st.dataframe(display_df, use_container_width=True, height=400)
