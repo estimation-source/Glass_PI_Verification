@@ -552,4 +552,3 @@ if 'verification_df' in st.session_state and not st.session_state["verification_
         display_df = df_res
 
     st.dataframe(display_df, use_container_width=True, height=400)
-```[cite: 13]
