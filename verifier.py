@@ -59,6 +59,24 @@ def check_glass_spec_match(
         return True
 
     # ======================================================
+    # NEW LOGIC: DETERMINISTIC ABBREVIATION NORMALIZATION
+    # (Preserves all existing checks below)
+    # ======================================================
+
+    def _expand_glass_abbreviations(text: str) -> str:
+        expanded = re.sub(r"\bLAM(?:\.(?=\s|$)|(?=\b))", "LAMINATED", text)
+        expanded = re.sub(
+            r"\bTGH(?:\.(?=\s|$)|(?=\b))|\bTOUGH(?:\.(?=\s|$)|(?=\b))",
+            "TOUGHENED",
+            expanded,
+        )
+        expanded = re.sub(r"\bIGU\b|\bINSULAT(?:ING|ED)\b", "DGU", expanded)
+        return expanded
+
+    ex = _expand_glass_abbreviations(ex)
+    pdf = _expand_glass_abbreviations(pdf)
+
+    # ======================================================
     # 1. THICKNESS CHECK
     #
     # Example:
@@ -924,3 +942,4 @@ def verify_pi_against_excel(
         )
 
     return pd.DataFrame(results)
+```[cite: 11]
