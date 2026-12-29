@@ -31,6 +31,7 @@ KEYWORDS = {
     "GLASS": [["GLASS"], ["DESP"]],
 }
 
+
 @dataclass(slots=True)
 class HeaderInfo:
     row_index: int
@@ -41,11 +42,13 @@ class HeaderInfo:
     glass_col: Optional[int] = None
     columns: Dict[str, Optional[int]] = field(default_factory=dict)
 
+
 @dataclass(slots=True)
 class HeaderBlock:
     header: HeaderInfo
     start_row: int
     end_row: int
+
 
 @dataclass(slots=True)
 class GlassRecord:
@@ -57,14 +60,17 @@ class GlassRecord:
     SourceFile: str
     SheetName: str
 
+
 def normalize_header(text: Any) -> str:
     if pd.isna(text):
         return ""
     text = str(text).upper().strip()
     return re.sub(HEADER_REMOVE_PATTERN, "", text)
 
+
 def normalize_header_row(row: pd.Series) -> List[str]:
     return [normalize_header(val) for val in row.tolist()]
+
 
 def contains_keywords(text: str, keyword_groups: List[Any]) -> bool:
     if not text:
@@ -84,6 +90,7 @@ def contains_keywords(text: str, keyword_groups: List[Any]) -> bool:
         if matched:
             return True
     return False
+
 
 def detect_column(header_row: List[str], keyword_groups: List[Any]) -> Optional[int]:
     for index, value in enumerate(header_row):
@@ -108,6 +115,7 @@ def detect_column(header_row: List[str], keyword_groups: List[Any]) -> Optional[
             if matched:
                 return index
     return None
+
 
 def detect_header_columns(header_row: pd.Series) -> Dict[str, Optional[int]]:
     normalized = normalize_header_row(header_row)
@@ -135,6 +143,7 @@ def detect_header_columns(header_row: pd.Series) -> Dict[str, Optional[int]]:
 
     return columns
 
+
 def is_business_header(row: pd.Series) -> bool:
     normalized = normalize_header_row(row)
     has_code, has_dim, has_qty = False, False, False
@@ -148,6 +157,7 @@ def is_business_header(row: pd.Series) -> bool:
             has_qty = True
 
     return has_code and has_dim and has_qty
+
 
 def find_header_blocks(dataframe: pd.DataFrame) -> List[HeaderInfo]:
     headers: List[HeaderInfo] = []
@@ -172,6 +182,7 @@ def find_header_blocks(dataframe: pd.DataFrame) -> List[HeaderInfo]:
 
     return headers
 
+
 def build_header_blocks(dataframe: pd.DataFrame, headers: List[HeaderInfo]) -> List[HeaderBlock]:
     blocks: List[HeaderBlock] = []
     if not headers:
@@ -185,6 +196,7 @@ def build_header_blocks(dataframe: pd.DataFrame, headers: List[HeaderInfo]) -> L
 
     return blocks
 
+
 def score_business_sheet(df: pd.DataFrame) -> int:
     score = 0
     scan_rows = min(len(df), HEADER_SCAN_LIMIT)
@@ -192,13 +204,19 @@ def score_business_sheet(df: pd.DataFrame) -> int:
     for r in range(scan_rows):
         row = normalize_header_row(df.iloc[r])
         text = " ".join(row)
-        if "CODE" in text: score += 5
-        if "QTY" in text: score += 8
-        if "GLASS" in text: score += 8
-        if re.search(r"\bGL.*W\b", text): score += 10
-        if re.search(r"\bGL.*H\b", text): score += 10
+        if "CODE" in text:
+            score += 5
+        if "QTY" in text:
+            score += 8
+        if "GLASS" in text:
+            score += 8
+        if re.search(r"\bGL.*W\b", text):
+            score += 10
+        if re.search(r"\bGL.*H\b", text):
+            score += 10
 
     return score
+
 
 def find_business_sheets(workbook: Dict[str, pd.DataFrame]) -> List[Tuple[str, pd.DataFrame]]:
     business_sheets = []
@@ -211,6 +229,7 @@ def find_business_sheets(workbook: Dict[str, pd.DataFrame]) -> List[Tuple[str, p
 
     return business_sheets
 
+
 # ============================================================
 # EXACT DISPLAYED VALUE EXTRACTION FIX
 # ============================================================
@@ -218,12 +237,12 @@ def find_business_sheets(workbook: Dict[str, pd.DataFrame]) -> List[Tuple[str, p
 def safe_exact_integer(value: Any) -> Optional[int]:
     if pd.isna(value) or value is None:
         return None
-    
+
     val_str = str(value).strip()
     clean_num = re.sub(r"[^\d.]", "", val_str)
     if not clean_num:
         return None
-        
+
     try:
         val_float = float(clean_num)
         if val_float <= 0:
@@ -231,6 +250,7 @@ def safe_exact_integer(value: Any) -> Optional[int]:
         return int(val_float + 0.5)
     except Exception:
         return None
+
 
 def build_window_code(row: pd.Series, header: HeaderInfo) -> Optional[str]:
     if header.code_col is None or header.code_col >= len(row):
@@ -251,16 +271,18 @@ def build_window_code(row: pd.Series, header: HeaderInfo) -> Optional[str]:
         if not pd.isna(next_val):
             next_str = str(next_val).strip()
             next_str = re.sub(r"\.0$", "", next_str)
-            if next_str and next_str.lower() != "nan" and not next_str.replace('.', '', 1).isdigit():
+            if next_str and next_str.lower() != "nan" and not next_str.replace(".", "", 1).isdigit():
                 code = f"{code} {next_str}"
 
     return re.sub(r"\s+", " ", code).strip()
+
 
 def is_valid_glass_text(cell_str: str) -> bool:
     text_upper = cell_str.upper().strip()
     if "FROSTED" in text_upper:
         return "TOUGHENED" in text_upper or "TGH" in text_upper
     return True
+
 
 def extract_smart_glass_from_row(row: pd.Series, skip_cols: List[int]) -> Optional[str]:
     glass_keywords = ["LAMINATED", "TOUGHENED", "DGU", "SGU", "CLEAR", "TGH", "LAM", "PVB", "GLASS", "MM"]
@@ -271,11 +293,11 @@ def extract_smart_glass_from_row(row: pd.Series, skip_cols: List[int]) -> Option
         cell = row.iloc[idx]
         if pd.isna(cell):
             continue
-            
+
         cell_str = str(cell).strip()
         cell_upper = cell_str.upper()
 
-        if cell_str.replace('.', '', 1).isdigit():
+        if cell_str.replace(".", "", 1).isdigit():
             continue
         if any(h in cell_upper for h in ["HANDLE", "LOCK", "COLOR", "FRAME", "CODE", "QTY", "WIDTH", "HEIGHT"]):
             continue
@@ -286,12 +308,14 @@ def extract_smart_glass_from_row(row: pd.Series, skip_cols: List[int]) -> Option
 
     return None
 
+
 def is_invalid_frosted_row(row: pd.Series) -> bool:
     row_str = " ".join([str(val).upper() for val in row.values if not pd.isna(val)])
     if "FROSTED" in row_str:
         if "TOUGHENED" not in row_str and "TGH" not in row_str:
             return True
     return False
+
 
 def parse_header_block(dataframe: pd.DataFrame, block: HeaderBlock, source_file: str, sheet_name: str) -> List[GlassRecord]:
     records: List[GlassRecord] = []
@@ -313,7 +337,7 @@ def parse_header_block(dataframe: pd.DataFrame, block: HeaderBlock, source_file:
             g_val = row.iloc[block.header.glass_col]
             if not pd.isna(g_val) and str(g_val).strip():
                 temp_str = str(g_val).strip()
-                if not temp_str.replace('.', '', 1).isdigit() and temp_str.upper() not in ["GLASS", "DESCRIPTION", "DESP", "SPECIFICATION", "REMARKS", "NAN"]:
+                if not temp_str.replace(".", "", 1).isdigit() and temp_str.upper() not in ["GLASS", "DESCRIPTION", "DESP", "SPECIFICATION", "REMARKS", "NAN"]:
                     g_str = temp_str
 
         if not g_str:
@@ -342,6 +366,7 @@ def parse_header_block(dataframe: pd.DataFrame, block: HeaderBlock, source_file:
 
     return records
 
+
 def parse_business_sheet(dataframe: pd.DataFrame, source_file: str, sheet_name: str) -> List[GlassRecord]:
     headers = find_header_blocks(dataframe)
     blocks = build_header_blocks(dataframe, headers)
@@ -349,6 +374,7 @@ def parse_business_sheet(dataframe: pd.DataFrame, source_file: str, sheet_name: 
     for block in blocks:
         all_records.extend(parse_header_block(dataframe, block, source_file, sheet_name))
     return all_records
+
 
 def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
     if hasattr(file_obj, "read"):
@@ -378,6 +404,7 @@ def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
 
     return workbook_dict
 
+
 def _is_boq_glazings_sheet(df: pd.DataFrame, sheet_name: str) -> bool:
     if sheet_name.strip().lower() == "rpt_gl_cs":
         return True
@@ -387,6 +414,7 @@ def _is_boq_glazings_sheet(df: pd.DataFrame, sheet_name: str) -> bool:
         if "GLAZINGS BOQ" in row_text or ("GLAZINGS TYPE" in row_text and "DESIGN REF" in row_text):
             return True
     return False
+
 
 def _parse_boq_glazings_sheet(df: pd.DataFrame, source_file: str, sheet_name: str) -> List[GlassRecord]:
     records: List[GlassRecord] = []
@@ -459,6 +487,7 @@ def _parse_boq_glazings_sheet(df: pd.DataFrame, source_file: str, sheet_name: st
         )
 
     return records
+
 
 def process_uploaded_files(uploaded_files: list, errors: Optional[List[str]] = None) -> pd.DataFrame:
     all_records: List[GlassRecord] = []
