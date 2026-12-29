@@ -230,10 +230,6 @@ def find_business_sheets(workbook: Dict[str, pd.DataFrame]) -> List[Tuple[str, p
     return business_sheets
 
 
-# ============================================================
-# EXACT DISPLAYED VALUE EXTRACTION FIX
-# ============================================================
-
 def safe_exact_integer(value: Any) -> Optional[int]:
     if pd.isna(value) or value is None:
         return None
@@ -377,7 +373,6 @@ def parse_business_sheet(dataframe: pd.DataFrame, source_file: str, sheet_name: 
 
 
 def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
-    """Loads exact cell data cleanly without openpyxl float degradation."""
     if hasattr(file_obj, "read"):
         if hasattr(file_obj, "seek"):
             try:
@@ -405,6 +400,31 @@ def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
         workbook_dict[sheet_name] = pd.DataFrame(data_rows)
 
     return workbook_dict
+
+
+def _extract_client_initials(source_file: str) -> str:
+    base = re.sub(r"\.(xlsx|xls)$", "", str(source_file or ""), flags=re.IGNORECASE)
+    client_part = base.split("--", 1)[0].strip()
+    client_part = re.sub(r"^(MR\.?|MRS\.?|MS\.?|DR\.?|SHRI|SMT\.?)\s+", "", client_part, flags=re.IGNORECASE)
+    tokens = re.findall(r"[A-Za-z]+", client_part)
+    if not tokens:
+        return ""
+    return "".join(tok[0].upper() for tok in tokens)
+
+
+def _format_boq_window_code(raw_ref: str, source_file: str) -> str:
+    cleaned = re.sub(r"\s+", " ", str(raw_ref or "")).strip()
+    # "SO-0008#001 V1-1" -> space nantar cha part ("V1-1")
+    match = re.match(r"^SO[-–—]?\d+[#/_-]\d+\s+([A-Za-z0-9-]+)$", cleaned, flags=re.IGNORECASE)
+    if match:
+        code_part = match.group(1).upper()
+    elif " " in cleaned:
+        code_part = cleaned.split(" ", 1)[1].strip().upper()
+    else:
+        code_part = cleaned.upper()
+
+    initials = _extract_client_initials(source_file)
+    return f"{initials} {code_part}".strip() if initials else code_part
 
 
 def _is_boq_glazings_sheet(df: pd.DataFrame, sheet_name: str) -> bool:
@@ -476,9 +496,11 @@ def _parse_boq_glazings_sheet(df: pd.DataFrame, source_file: str, sheet_name: st
         if qty is None:
             qty = 1
 
+        formatted_code = _format_boq_window_code(raw_ref, source_file)
+
         records.append(
             GlassRecord(
-                WindowCode=raw_ref,
+                WindowCode=formatted_code,
                 Width=int(width),
                 Height=int(height),
                 Qty=int(qty),
