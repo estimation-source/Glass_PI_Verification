@@ -152,29 +152,6 @@ def extract_charge_size_from_string(
 def extract_structured_row_values(
     row: list
 ) -> Optional[Dict[str, Any]]:
-    """
-    PDF table layouts change column count between pages.
-    Do NOT remove None cells before interpreting the row.
-
-    Stable numeric order:
-      Sr
-      Actual W
-      Actual H
-      Actual W
-      Actual H
-      Charge W
-      Charge H
-      Qty
-      Area
-      Rate
-      ...
-      Remark
-
-    The first six integer dimensions are therefore used for
-    Actual/Charge sizes, and Qty is the first strict integer
-    1..99 after Charge Height.
-    """
-
     if not isinstance(row, list):
         return None
 
@@ -263,6 +240,27 @@ GLASS_TYPE_MAPPINGS = {
 }
 
 
+def extract_laminated_header(row_text: str) -> Optional[str]:
+    """
+    Extracts only the underlined header spec before ':' for Laminated Glass:
+      "11.52 MM LAMINATED GLASS: [(LAYER 1: ...)]" -> "11.52 MM LAMINATED GLASS"
+    """
+    text = clean_text(row_text)
+    if not text:
+        return None
+
+    head = text.split(":", 1)[0]
+    match = re.search(
+        r"\b(\d+(?:\.\d+)?\s*MM\s+LAMINATED(?:\s+GLASS)?)\b",
+        head,
+        re.IGNORECASE
+    )
+    if match:
+        return re.sub(r"\s+", " ", match.group(1)).upper().strip()
+
+    return None
+
+
 # ============================================================
 # DYNAMIC GLASS SPEC DETECTION ENGINE
 # ============================================================
@@ -306,10 +304,6 @@ def extract_dynamic_glass_spec(
 
     if is_dgu or current_is_dgu:
 
-        # ----------------------------------------------------
-        # 1. Current section already knows DGU thickness
-        # ----------------------------------------------------
-
         current_dgu_match = re.search(
             r'(\d+(?:\.\d+)?)\s*MM\s*DGU\b',
             curr_upper,
@@ -328,10 +322,6 @@ def extract_dynamic_glass_spec(
                 mm_text = str(mm_value)
 
             return f"{mm_text} MM DGU"
-
-        # ----------------------------------------------------
-        # 2. Explicit DGU thickness in current row
-        # ----------------------------------------------------
 
         dgu_match = re.search(
             r'(\d+(?:\.\d+)?)\s*MM\s*'
@@ -353,13 +343,6 @@ def extract_dynamic_glass_spec(
                 mm_text = str(mm_value)
 
             return f"{mm_text} MM DGU"
-
-        # ----------------------------------------------------
-        # 3. Reverse format:
-        #
-        # DGU 20 MM
-        # IGU 24 MM
-        # ----------------------------------------------------
 
         reverse_dgu_match = re.search(
             r'(?:DGU|IGU|INSULATING\s+GLASS|'
@@ -383,13 +366,14 @@ def extract_dynamic_glass_spec(
 
             return f"{mm_text} MM DGU"
 
-        # ----------------------------------------------------
-        # 4. Thickness unavailable
-        #
-        # NEVER assume 20 MM
-        # ----------------------------------------------------
-
         return "DGU - THICKNESS NOT SPECIFIED"
+
+    # ========================================================
+    # LAMINATED SECTION (PRESERVE HEADER SPEC)
+    # ========================================================
+
+    if "LAMINATED" in curr_upper:
+        return current_glass_type
 
     # ========================================================
     # NORMAL SINGLE GLASS
@@ -425,7 +409,8 @@ def extract_dynamic_glass_spec(
     # ========================================================
 
     return "5MM CLEAR GLASS SAINT GOBAIN WITH RG"
-    
+
+
 def extract_glass_header(row_text: str) -> Optional[str]:
     """
     Supports both:
@@ -529,13 +514,6 @@ def parse_pdf_records(raw_df: pd.DataFrame) -> pd.DataFrame:
 
         # =====================================================
         # GLASS SECTION HEADER
-        #
-        # IMPORTANT:
-        # ONLY ROW TEXT.
-        #
-        # DO NOT use PageText here.
-        # Otherwise one DGU header on a page can make
-        # every row on that page DGU.
         # =====================================================
 
         dgu_header_match = re.search(
@@ -562,20 +540,20 @@ def parse_pdf_records(raw_df: pd.DataFrame) -> pd.DataFrame:
 
         else:
 
-            # -------------------------------------------------
-            # Normal glass section header
-            # -------------------------------------------------
+            laminated_header = extract_laminated_header(row_text)
 
-            glass_header = extract_glass_header(row_text)
+            if laminated_header:
+                current_glass_type = laminated_header
 
-            if glass_header:
-                current_glass_type = glass_header
+            else:
+
+                glass_header = extract_glass_header(row_text)
+
+                if glass_header:
+                    current_glass_type = glass_header
 
         # =====================================================
         # WINDOW CODE FROM PAGE TEXT
-        #
-        # PageText is OK here.
-        # It must NOT be used for glass section detection.
         # =====================================================
 
         gh_match = re.search(
@@ -664,3 +642,4 @@ def read_pdf(pdf_path: str) -> pd.DataFrame:
         raise PDFReadError(
             f"Error parsing PDF: {str(e)}"
         )
+```[cite: 7]
