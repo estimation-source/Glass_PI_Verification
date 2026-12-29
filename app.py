@@ -7,9 +7,23 @@ import streamlit as st
 from PIL import Image
 
 # Root directory path जोडण्यासाठी
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
 
-from src.excel_reader import process_uploaded_files
+# Prefer updated BOQ-capable reader when available; fall back to src.excel_reader
+_excel_reader_module_name = "src.excel_reader"
+try:
+    import importlib
+    import excel_reader as _root_excel_reader
+    if hasattr(_root_excel_reader, "_parse_boq_glazings_sheet") or hasattr(_root_excel_reader, "parse_glazings_boq_sheet"):
+        process_uploaded_files = _root_excel_reader.process_uploaded_files
+        _excel_reader_module_name = "excel_reader (root)"
+    else:
+        from src.excel_reader import process_uploaded_files
+except Exception:
+    from src.excel_reader import process_uploaded_files
+
 from src.pdf_reader import read_pdf
 from verifier import verify_pi_against_excel
 
@@ -261,18 +275,38 @@ with col_ex2:
 if btn_extract_ex:
     if uploaded_excel_files:
         with st.spinner("Extracting Excel BOQ Data..."):
-            excel_df = process_uploaded_files(uploaded_excel_files)
+            parse_errors = []
+            # Reset stream positions before extraction so multi-file reads never see EOF
+            for f_obj in uploaded_excel_files:
+                if hasattr(f_obj, "seek"):
+                    try:
+                        f_obj.seek(0)
+                    except Exception:
+                        pass
+
+            try:
+                excel_df = process_uploaded_files(uploaded_excel_files, errors=parse_errors)
+            except TypeError:
+                excel_df = process_uploaded_files(uploaded_excel_files)
+
             if excel_df is not None and not excel_df.empty:
                 st.session_state["excel_df"] = excel_df
+                st.session_state["excel_parse_errors"] = parse_errors
                 st.toast(f"Successfully extracted {len(excel_df)} rows from Excel!", icon="✅")
             else:
+                st.session_state.pop("excel_df", None)
+                st.session_state["excel_parse_errors"] = parse_errors
                 st.error("Could not extract valid data from Excel file(s).")
     else:
         st.warning("Please upload Excel file(s) first.")
 
+if st.session_state.get("excel_parse_errors"):
+    st.warning("\n".join(st.session_state["excel_parse_errors"]))
+
 if btn_reset_ex:
     st.session_state["excel_uploader_key"] += 1
     st.session_state.pop("excel_df", None)
+    st.session_state.pop("excel_parse_errors", None)
     st.session_state.pop("verification_df", None)
     st.rerun()
 
