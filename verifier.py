@@ -59,26 +59,6 @@ def check_glass_spec_match(
         return True
 
     # ======================================================
-    # NEW LOGIC: DETERMINISTIC ABBREVIATION NORMALIZATION
-    # (Preserves all existing checks below)
-    # ======================================================
-
-    def _expand_glass_abbreviations(text: str) -> str:
-        expanded = text
-        expanded = re.sub(r"\bLAM\.", "LAMINATED", expanded)
-        expanded = re.sub(r"\bLAM\b", "LAMINATED", expanded)
-        expanded = re.sub(r"\bTGH\.", "TOUGHENED", expanded)
-        expanded = re.sub(r"\bTGH\b", "TOUGHENED", expanded)
-        expanded = re.sub(r"\bTOUGH\.", "TOUGHENED", expanded)
-        expanded = re.sub(r"\bTOUGH\b", "TOUGHENED", expanded)
-        expanded = re.sub(r"\bIGU\b", "DGU", expanded)
-        expanded = re.sub(r"\bINSULATING\b|\bINSULATED\b", "DGU", expanded)
-        return expanded
-
-    ex = _expand_glass_abbreviations(ex)
-    pdf = _expand_glass_abbreviations(pdf)
-
-    # ======================================================
     # 1. THICKNESS CHECK
     #
     # Example:
@@ -944,6 +924,4 @@ def verify_pi_against_excel(
         )
 
     return pd.DataFrame(results)
-```[cite: 13]
-
-He repo madhlya `verifier.py` madhe save karun deploy kara — tyamule `11.52mm LAM.` vs `11.52 MM LAMINATED GLASS` match hoil ani `SyntaxError` pan yeṇār nāhī[cite: 13].
+```[cite: 4, 7]
