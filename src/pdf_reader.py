@@ -6,7 +6,7 @@
 import os
 import re
 import logging
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 import pdfplumber
 import pandas as pd
@@ -135,7 +135,7 @@ def is_data_row(row: list) -> bool:
 
 def extract_charge_size_from_string(
     cell_text: str
-) -> Optional[tuple[int, int]]:
+) -> Optional[Tuple[int, int]]:
 
     match = re.search(
         r"(\d{3,4})\s*[\u00d7\*X]\s*(\d{3,4})",
@@ -642,4 +642,3 @@ def read_pdf(pdf_path: str) -> pd.DataFrame:
         raise PDFReadError(
             f"Error parsing PDF: {str(e)}"
         )
-```[cite: 7]
