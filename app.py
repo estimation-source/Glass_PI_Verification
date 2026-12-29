@@ -7,7 +7,9 @@ import streamlit as st
 from PIL import Image
 
 # Root directory path जोडण्यासाठी
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
 
 from src.excel_reader import process_uploaded_files
 from src.pdf_reader import read_pdf
@@ -261,18 +263,36 @@ with col_ex2:
 if btn_extract_ex:
     if uploaded_excel_files:
         with st.spinner("Extracting Excel BOQ Data..."):
-            excel_df = process_uploaded_files(uploaded_excel_files)
+            parse_errors = []
+            for f_obj in uploaded_excel_files:
+                if hasattr(f_obj, "seek"):
+                    try:
+                        f_obj.seek(0)
+                    except Exception:
+                        pass
+
+            try:
+                excel_df = process_uploaded_files(uploaded_excel_files, errors=parse_errors)
+            except TypeError:
+                excel_df = process_uploaded_files(uploaded_excel_files)
+
+            st.session_state["excel_parse_errors"] = parse_errors
             if excel_df is not None and not excel_df.empty:
                 st.session_state["excel_df"] = excel_df
                 st.toast(f"Successfully extracted {len(excel_df)} rows from Excel!", icon="✅")
             else:
+                st.session_state.pop("excel_df", None)
                 st.error("Could not extract valid data from Excel file(s).")
     else:
         st.warning("Please upload Excel file(s) first.")
 
+if st.session_state.get("excel_parse_errors"):
+    st.warning("\n".join(st.session_state["excel_parse_errors"]))
+
 if btn_reset_ex:
     st.session_state["excel_uploader_key"] += 1
     st.session_state.pop("excel_df", None)
+    st.session_state.pop("excel_parse_errors", None)
     st.session_state.pop("verification_df", None)
     st.rerun()
 
