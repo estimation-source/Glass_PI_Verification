@@ -230,10 +230,6 @@ def find_business_sheets(workbook: Dict[str, pd.DataFrame]) -> List[Tuple[str, p
     return business_sheets
 
 
-# ============================================================
-# EXACT DISPLAYED VALUE EXTRACTION FIX
-# ============================================================
-
 def safe_exact_integer(value: Any) -> Optional[int]:
     if pd.isna(value) or value is None:
         return None
@@ -383,7 +379,8 @@ def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
                 file_obj.seek(0)
             except Exception:
                 pass
-        file_bytes = io.BytesIO(file_obj.read())
+        raw = file_obj.read()
+        file_bytes = io.BytesIO(raw)
         if hasattr(file_obj, "seek"):
             try:
                 file_obj.seek(0)
@@ -496,15 +493,27 @@ def process_uploaded_files(uploaded_files: list, errors: Optional[List[str]] = N
         file_name = getattr(file, "name", "uploaded_file.xlsx")
         try:
             workbook_dict = load_excel_with_calculated_values(file)
+            if not workbook_dict:
+                if errors is not None:
+                    errors.append(f"{file_name}: No non-empty sheets found.")
+                continue
+
             boq_sheets = {name for name, df in workbook_dict.items() if _is_boq_glazings_sheet(df, name)}
+            file_rows = 0
 
             for sheet_name, df in workbook_dict.items():
                 if sheet_name in boq_sheets:
-                    all_records.extend(_parse_boq_glazings_sheet(df, file_name, sheet_name))
+                    parsed = _parse_boq_glazings_sheet(df, file_name, sheet_name)
                 else:
                     business_sheets = find_business_sheets({sheet_name: df})
+                    parsed = []
                     for b_sheet, b_df in business_sheets:
-                        all_records.extend(parse_business_sheet(b_df, file_name, b_sheet))
+                        parsed.extend(parse_business_sheet(b_df, file_name, b_sheet))
+                all_records.extend(parsed)
+                file_rows += len(parsed)
+
+            if file_rows == 0 and errors is not None:
+                errors.append(f"{file_name}: 0 rows extracted (sheets={list(workbook_dict.keys())}).")
         except Exception as e:
             msg = f"{file_name}: {type(e).__name__}: {e}"
             print(f"Error processing {msg}")
