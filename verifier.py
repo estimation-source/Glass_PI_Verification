@@ -924,4 +924,4 @@ def verify_pi_against_excel(
         )
 
     return pd.DataFrame(results)
-```[cite: 4, 7]
+
