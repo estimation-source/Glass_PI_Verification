@@ -421,8 +421,8 @@ def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
     return workbook_dict
 
 # ============================================================
-# ADDED FROM REQUIREMENT SHEET ENGINE (main.py):
-# Glazings BOQ Report (rpt_gl_cs) Parser + Project Initials
+# ADDED FROM REQUIREMENT SHEET ENGINE:
+# Glazings BOQ Report (rpt_gl_cs) Parser -> GlassRecord DB Schema
 # ============================================================
 
 def standardize_glass_spec(val: str) -> str:
@@ -434,7 +434,7 @@ def standardize_glass_spec(val: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 def extract_project_initials_from_glazings_boq(df: pd.DataFrame) -> str:
-    """Reads 'Project Name' (e.g., 'Nigam Sir') and returns uppercase initials ('NS')."""
+    """Reads 'Project Name' (e.g., 'Bhate Raje Office') and returns uppercase initials."""
     scan_rows = min(len(df), 20)
     for r in range(scan_rows):
         row_vals = df.iloc[r].tolist()
@@ -477,20 +477,23 @@ def parse_glazings_boq_sheet(
 
     project_initials = extract_project_initials_from_glazings_boq(df)
 
-    for r in range(min(len(df), 30)):
+    for r in range(min(len(df), 40)):
         row_vals = df.iloc[r].tolist()
-        row_upper = [
-            re.sub(r"\s+", " ", str(v).upper()).strip() if not pd.isna(v) else ""
+        row_norm = [
+            re.sub(r"[^A-Z0-9]", "", str(v).upper()) if not pd.isna(v) else ""
             for v in row_vals
         ]
-        if "DESIGN REF" in row_upper and (
-            "GLAZINGS TYPE" in row_upper or "GLAZING TYPE" in row_upper
+        joined_norm = " ".join(row_norm)
+        if "DESIGNREF" in joined_norm and (
+            "GLAZINGSTYPE" in joined_norm
+            or "GLAZINGTYPE" in joined_norm
+            or "WIDTH" in joined_norm
         ):
             header_row_idx = r
-            for idx, text in enumerate(row_upper):
+            for idx, text in enumerate(row_norm):
                 if "GLAZING" in text and "TYPE" in text:
                     col_map["glazing"] = idx
-                elif text == "DESIGN REF":
+                elif text == "DESIGNREF":
                     col_map["ref"] = idx
                 elif "WIDTH" in text:
                     col_map["width"] = idx
@@ -515,6 +518,7 @@ def parse_glazings_boq_sheet(
             "SUB-TOTAL" in row_joined
             or "SUBTOTAL" in row_joined
             or "TOTAL AREA" in row_joined
+            or "GRAND TOTAL" in row_joined
         ):
             continue
 
@@ -579,60 +583,32 @@ def parse_glazings_boq_sheet(
 
     return records
 
-def process_uploaded_files(uploaded_files: list, errors: Optional[List[str]] = None) -> pd.DataFrame:
+def process_uploaded_files(uploaded_files: list) -> pd.DataFrame:
     all_records: List[GlassRecord] = []
 
     for file in uploaded_files:
-        file_name = getattr(file, "name", "uploaded_file.xlsx")
         try:
-            if hasattr(file, "seek"):
-                file.seek(0)
+            file_name = getattr(file, "name", "uploaded_file.xlsx")
             workbook_dict = load_excel_with_calculated_values(file)
-            if not workbook_dict:
-                msg = f"{file_name}: No readable sheets found."
-                if errors is not None:
-                    errors.append(msg)
-                continue
-
             filtered_workbook: Dict[str, pd.DataFrame] = {}
-            boq_count = 0
 
             for sheet_name, df in workbook_dict.items():
                 if is_glazings_boq_sheet(df, sheet_name):
-                    parsed = parse_glazings_boq_sheet(df, file_name, sheet_name)
-                    boq_count += len(parsed)
-                    all_records.extend(parsed)
+                    all_records.extend(parse_glazings_boq_sheet(df, file_name, sheet_name))
                     continue
                 filtered_workbook[sheet_name] = df
 
-            biz_count = 0
             if filtered_workbook:
                 business_sheets = find_business_sheets(filtered_workbook)
                 for sheet_name, df in business_sheets:
                     records = parse_business_sheet(df, file_name, sheet_name)
-                    biz_count += len(records)
                     all_records.extend(records)
-
-            if boq_count == 0 and biz_count == 0 and errors is not None:
-                errors.append(
-                    f"{file_name}: 0 records matched (sheets: {list(workbook_dict.keys())})."
-                )
         except Exception as e:
-            msg = f"{file_name}: {type(e).__name__}: {e}"
-            print(f"Error processing {msg}")
-            if errors is not None:
-                errors.append(msg)
-        finally:
-            if hasattr(file, "seek"):
-                try:
-                    file.seek(0)
-                except Exception:
-                    pass
+            print(f"Error processing {getattr(file, 'name', 'file')}: {e}")
 
     if not all_records:
-        return pd.DataFrame(
-            columns=["WindowCode", "Width", "Height", "Qty", "GlassType", "SourceFile", "SheetName"]
-        )
+        return pd.DataFrame(columns=["WindowCode", "Width", "Height", "Qty", "GlassType", "SourceFile", "SheetName"])
 
     records_dict = [asdict(r) for r in all_records]
     return pd.DataFrame(records_dict)
+```[cite: 4, 8]
