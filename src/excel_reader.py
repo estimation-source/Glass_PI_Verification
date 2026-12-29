@@ -405,24 +405,30 @@ def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
 def _extract_client_initials(source_file: str) -> str:
     base = re.sub(r"\.(xlsx|xls)$", "", str(source_file or ""), flags=re.IGNORECASE)
     client_part = base.split("--", 1)[0].strip()
-    # Comma nantar cha part ignore kara (e.g. "Mr.Gandhi, Rajgruhi" -> "Mr.Gandhi")
+
+    # Comma nantar cha bhag ignore kara (e.g. "Mr. RAM KAPOOR, pune" -> "Mr. RAM KAPOOR")
     client_part = client_part.split(",", 1)[0].strip()
-    # MR., Mrs., MS., DR., SHRI, SMT prefixes ignore kara (dot optional)
-    client_part = re.sub(
-        r"^(?:MR|MRS|MS|DR|SHRI|SMT)\.?(?:\s+|[.])+ ",
-        "",
-        client_part + " ",
+
+    # Titles (MR., MRS., MS., DR., SHRI, SMT) space aso kiwa naso kadha
+    title_pattern = re.compile(
+        r"^(?:MR|MRS|MS|MISS|DR|PROF|SHRI|SMT)\.?\s*(?:&\s*)?",
         flags=re.IGNORECASE,
-    ).strip()
-    tokens = re.findall(r"[A-Za-z]+", client_part)
-    if not tokens:
+    )
+    while True:
+        updated = title_pattern.sub("", client_part).strip()
+        if updated == client_part:
+            break
+        client_part = updated
+
+    # Fakt pahila word (initial word) ghyaycha ani tyache first letter
+    match = re.search(r"[A-Za-z]+", client_part)
+    if not match:
         return ""
-    return "".join(tok[0].upper() for tok in tokens)
+    return match.group(0)[0].upper()
 
 
 def _format_boq_window_code(raw_ref: str, source_file: str) -> str:
     cleaned = re.sub(r"\s+", " ", str(raw_ref or "")).strip()
-    # "SO-0008#001 V1-1" -> space nantar cha part ("V1-1")
     match = re.match(r"^SO[-–—]?\d+[#/_-]\d+\s+([A-Za-z0-9-]+)$", cleaned, flags=re.IGNORECASE)
     if match:
         code_part = match.group(1).upper()
