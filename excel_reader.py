@@ -420,6 +420,122 @@ def load_excel_with_calculated_values(file_obj) -> Dict[str, pd.DataFrame]:
 
     return workbook_dict
 
+# ============================================================
+# ADDED BOQ FORMAT READER (Glazings BOQ / rpt_gl_cs)
+# ============================================================
+
+BOQ_SUMMARY_MARKERS = ("SUB-TOTAL", "SUBTOTAL", "TOTAL AREA", "GRAND TOTAL")
+
+def _boq_clean_number(value: Any) -> Optional[float]:
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip().replace(",", "")
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+def _boq_find_col(row_vals: List[str], targets: Tuple[str, ...]) -> Optional[int]:
+    for idx, cell in enumerate(row_vals):
+        norm = re.sub(r"[^A-Z0-9]", "", str(cell or "").upper())
+        if any(t in norm for t in targets):
+            return idx
+    return None
+
+def is_boq_sheet(df: pd.DataFrame) -> bool:
+    scan_rows = min(len(df), HEADER_SCAN_LIMIT)
+    joined = " ".join(
+        str(v).upper()
+        for r in range(scan_rows)
+        for v in df.iloc[r].tolist()
+        if v is not None and not pd.isna(v)
+    )
+    norm = re.sub(r"[^A-Z0-9]", "", joined)
+    return "DESIGNREF" in norm or ("GLAZINGSTYPE" in norm and "WIDTH" in joined.upper())
+
+def parse_boq_sheet(df: pd.DataFrame, source_file: str, sheet_name: str) -> List[GlassRecord]:
+    records: List[GlassRecord] = []
+    scan_rows = min(len(df), HEADER_SCAN_LIMIT)
+
+    header_row_idx: Optional[int] = None
+    col_map: Dict[str, Optional[int]] = {}
+
+    for r in range(scan_rows):
+        row_vals = [("" if pd.isna(v) else str(v).strip()) for v in df.iloc[r].tolist()]
+        norm_joined = " ".join(re.sub(r"[^A-Z0-9]", "", x.upper()) for x in row_vals)
+        if "DESIGNREF" in norm_joined and ("WIDTH" in norm_joined or "QTY" in norm_joined):
+            header_row_idx = r
+            col_map = {
+                "glass": _boq_find_col(row_vals, ("GLAZINGSTYPE", "GLASS")),
+                "code": _boq_find_col(row_vals, ("DESIGNREF",)),
+                "width": _boq_find_col(row_vals, ("WIDTH",)),
+                "height": _boq_find_col(row_vals, ("HEIGHT",)),
+                "qty": _boq_find_col(row_vals, ("QTY",)),
+            }
+            break
+
+    if header_row_idx is None:
+        return records
+
+    glass_col = col_map.get("glass") if col_map.get("glass") is not None else 4
+    code_col = col_map.get("code") if col_map.get("code") is not None else 8
+    width_col = col_map.get("width") if col_map.get("width") is not None else 16
+    height_col = col_map.get("height") if col_map.get("height") is not None else 19
+    qty_col = col_map.get("qty") if col_map.get("qty") is not None else 20
+
+    current_glass: Optional[str] = None
+
+    for r in range(header_row_idx + 1, len(df)):
+        row = df.iloc[r]
+        row_upper = " ".join(
+            str(v).upper() for v in row.tolist() if v is not None and not pd.isna(v)
+        )
+        if any(marker in row_upper for marker in BOQ_SUMMARY_MARKERS):
+            continue
+
+        if glass_col < len(row):
+            g_val = row.iloc[glass_col]
+            if g_val is not None and not pd.isna(g_val):
+                g_text = re.sub(r"\s+", " ", str(g_val).strip())
+                if g_text and g_text.upper() not in ("NAN", "NONE", "RECTANGULAR GLASS DETAILS"):
+                    if is_valid_glass_text(g_text):
+                        current_glass = g_text
+
+        if is_invalid_frosted_row(row):
+            continue
+
+        code_val = row.iloc[code_col] if code_col < len(row) else None
+        if code_val is None or pd.isna(code_val):
+            continue
+        window_code = re.sub(r"\s+", " ", str(code_val).strip())
+        if not window_code or window_code.upper() in ("NAN", "NONE"):
+            continue
+
+        w_num = _boq_clean_number(row.iloc[width_col] if width_col < len(row) else None)
+        h_num = _boq_clean_number(row.iloc[height_col] if height_col < len(row) else None)
+        q_num = _boq_clean_number(row.iloc[qty_col] if qty_col < len(row) else None)
+
+        if w_num is None or h_num is None or q_num is None or q_num <= 0:
+            continue
+
+        records.append(
+            GlassRecord(
+                WindowCode=window_code,
+                Width=int(round(w_num)),
+                Height=int(round(h_num)),
+                Qty=int(round(q_num)),
+                GlassType=current_glass or "NOT SPECIFIED",
+                SourceFile=str(source_file),
+                SheetName=str(sheet_name),
+            )
+        )
+
+    return records
+
 def process_uploaded_files(uploaded_files: list) -> pd.DataFrame:
     all_records: List[GlassRecord] = []
 
@@ -428,10 +544,15 @@ def process_uploaded_files(uploaded_files: list) -> pd.DataFrame:
             file_name = getattr(file, "name", "uploaded_file.xlsx")
             workbook_dict = load_excel_with_calculated_values(file)
             business_sheets = find_business_sheets(workbook_dict)
-            
+            matched_names = {name for name, _ in business_sheets}
+
             for sheet_name, df in business_sheets:
                 records = parse_business_sheet(df, file_name, sheet_name)
                 all_records.extend(records)
+
+            for sheet_name, df in workbook_dict.items():
+                if sheet_name not in matched_names and is_boq_sheet(df):
+                    all_records.extend(parse_boq_sheet(df, file_name, sheet_name))
         except Exception as e:
             print(f"Error processing {getattr(file, 'name', 'file')}: {e}")
 
