@@ -10,7 +10,6 @@ ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-import src.excel_reader as excel_reader_mod
 from src.excel_reader import process_uploaded_files
 from src.pdf_reader import read_pdf
 from verifier import verify_pi_against_excel
@@ -274,11 +273,6 @@ if btn_extract_ex:
 
 if st.session_state.get("excel_parse_errors"):
     st.warning("\n".join(st.session_state["excel_parse_errors"]))
-
-if "excel_df" not in st.session_state and uploaded_excel_files:
-    with st.expander("🛠️ Reader Diagnostics", expanded=False):
-        st.write("Reader module:", getattr(excel_reader_mod, "__file__", "unknown"))
-        st.write("Supports BOQ parser:", hasattr(excel_reader_mod, "_parse_boq_glazings_sheet"))
 
 if btn_reset_ex:
     st.session_state["excel_uploader_key"] += 1
